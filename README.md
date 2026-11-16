@@ -12,7 +12,7 @@ The name is a numeronym for **Grafana**: `g + 5 letters + a`, in the same style 
 ![Public synthetic service health dashboard](docs/images/public-demo-grid.png)
 ![Public synthetic storage IOPS dashboard](docs/images/public-iops-demo.png)
 
-Screenshots use public or synthetic demo data, never private company dashboards.
+Screenshots use public, synthetic, or redacted data. Private instance, cluster, and host identifiers are removed.
 
 ## Features
 
