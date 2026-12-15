@@ -15,3 +15,4 @@ The harness uses only the Python standard library, plus `bash`, util-linux `scri
 - `e2e_g5a.py`: merged tables, calculations, alert lists, and time-aligned series.
 - `e2e_row_repeats.py`: repeats, variables, URL options, time handling, units, tables, and transformations.
 - `e2e_v2_layouts.py`: schema-v2 layouts, library panels, tabs, geomaps, and vendor labels.
+- `e2e_mouse.py`: real SGR mouse input for panel selection/zoom, source-panel browser opening, variable/datasource/time-preserving drill-down, Esc navigation, and wheel scrolling. The browser launcher is a local fake; no browser is opened.

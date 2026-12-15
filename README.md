@@ -19,6 +19,7 @@ The demo and screenshots use public, synthetic, or redacted data. Private instan
 ## Features
 
 - Dashboard search and direct dashboard/panel URLs.
+- Mouse panel selection, zoom, wheel scrolling, and internal dashboard drill-down.
 - Grafana's 24-column grid with vertical scrolling and panel zoom.
 - Classic dashboards and dashboard.grafana.app v2 resources with GridLayout, RowsLayout, AutoGrid, stacked/repeated Tabs, and library-panel expansion.
 - Horizontal and vertical repeated panels, repeated rows, nested RowsLayout repeats, and responsive terminal wrapping.
@@ -41,17 +42,17 @@ Download an archive from the [latest release](https://github.com/gengwg/g5a/rele
 
 | Platform | amd64 | arm64 |
 |----------|-------|-------|
-| Linux | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_linux_amd64.tar.gz) | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_linux_arm64.tar.gz) |
-| macOS | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_darwin_amd64.tar.gz) | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_darwin_arm64.tar.gz) |
-| Windows | [zip](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_windows_amd64.zip) | [zip](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_windows_arm64.zip) |
+| Linux | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_linux_amd64.tar.gz) | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_linux_arm64.tar.gz) |
+| macOS | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_darwin_amd64.tar.gz) | [tar.gz](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_darwin_arm64.tar.gz) |
+| Windows | [zip](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_windows_amd64.zip) | [zip](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_windows_arm64.zip) |
 
-Verify the archive against [checksums.txt](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/checksums.txt), then extract and run it. For example, on Linux amd64:
+Verify the archive against [checksums.txt](https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/checksums.txt), then extract and run it. For example, on Linux amd64:
 
 ```sh
-curl -fLO https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/g5a_v0.1.25_linux_amd64.tar.gz
-curl -fLO https://github.com/gengwg/g5a/releases/download/g5a-v0.1.25/checksums.txt
+curl -fLO https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/g5a_v0.1.26_linux_amd64.tar.gz
+curl -fLO https://github.com/gengwg/g5a/releases/download/g5a-v0.1.26/checksums.txt
 sha256sum -c --ignore-missing checksums.txt
-tar -xzf g5a_v0.1.25_linux_amd64.tar.gz
+tar -xzf g5a_v0.1.26_linux_amd64.tar.gz
 sudo install -m 0755 g5a /usr/local/bin/g5a
 hash -r
 g5a --url https://play.grafana.org
@@ -125,6 +126,8 @@ Dashboard grid:
 | `h` / `l` or arrows | Select the previous/next panel |
 | `j` / `k` or arrows | Scroll down/up |
 | `Enter` | Zoom the selected panel |
+| Left click | Select a panel; click the selected panel to zoom |
+| Mouse wheel | Scroll three rows |
 | `PgUp` / `PgDn` | Scroll one page |
 | `Home` / `End` | Jump to the top/bottom |
 | `t` | Change the time range |
@@ -135,7 +138,9 @@ Dashboard grid:
 
 In the variable editor, Enter edits or applies a selection. For multi-value variables, Space toggles each value and Enter finishes editing. All is exclusive.
 
-In a zoomed panel, `j`/`k` navigates panels, `g` opens the panel picker, and `f` filters series. `?` shows help.
+In a zoomed panel, `j`/`k` navigates panels, `g` opens the panel picker, and `f` filters series. `o` opens the source panel in the system browser with its current variables and time range. `d` follows the first available internal drill-down link. You can also click the source-panel URL or a rendered link title. Graphs can reuse a dashboard's field-label link when every placeholder matches a concrete dashboard variable. `?` shows help.
+
+Mouse reporting captures ordinary clicks. Use your terminal's selection modifier (usually Shift) for native text selection.
 
 ## Security
 

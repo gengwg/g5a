@@ -95,6 +95,12 @@ type Panel struct {
 	row             *panelRow
 }
 
+// DashboardLink is a navigation link from panel field configuration.
+type DashboardLink struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
 type panelRow struct {
 	key    string
 	repeat string

@@ -91,8 +91,11 @@ Unknown transformation IDs produce a visible warning in the affected panel. Othe
 - Value, range, regex, null, and NaN mappings.
 - Mapping colors, threshold colors, and color-background cells.
 - Table alignment and width hints.
+- Internal `/d/` and `/d-solo/` links from field defaults and matching field overrides, including unambiguous `${__field.labels.name}` values, `$name` / `${name}` dashboard variables, and explicitly requested current time ranges. Destination panel IDs are supported. Table-row `${__data.fields.*}` and per-point series links are not yet covered.
+- Time-series graphs can reuse an existing field-label link from their dashboard when every placeholder has a single concrete dashboard variable, including links nested in collapsed rows. No destination is inferred when the link is absent or a value is ambiguous. `${__url_time_range}` is supported; `${__from}` and `${__to}` are not yet supported.
+- Mouse panel selection, zoom, and wheel scrolling in terminals with SGR mouse reporting. The zoomed view can open its constructed same-origin source-panel URL through the OS browser launcher. Arbitrary external links and Grafana actions are not executed.
 
-Grafana's complete field-override matcher set, color schemes, data links, and every visualization-specific option are not yet covered.
+Grafana's complete field-override matcher set, color schemes, and every visualization-specific option are not yet covered.
 
 ## Refresh and failures
 
