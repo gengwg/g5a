@@ -14,6 +14,11 @@ import (
 )
 
 // Messages for async dashboard and panel data loading.
+const (
+	panelTitleRows  = 1 // panel title
+	panelActionRows = 2 // source URL and drill-down links
+)
+
 type (
 	dashboardLoadedMsg struct{ dashboard *grafana.Dashboard }
 	panelDataMsg       struct {
@@ -341,7 +346,7 @@ func (p *panelView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
 	if !p.mouseReady() {
 		return p, nil
 	}
-	y := msg.Y - chromeHeaderHeight - 1 // application chrome and this view's title row
+	y := msg.Y - chromeHeaderHeight - panelTitleRows
 	if p.sourceURLContains(msg.X, y) {
 		return p.openSourcePanel()
 	}
@@ -594,7 +599,7 @@ func (p *panelView) View(width, height int) string {
 	}
 
 	titleBar := p.renderTitleBar(width)
-	contentHeight := max(height-3, 0) //nolint:mnd // title, source URL, drill-down links
+	contentHeight := max(height-panelTitleRows-panelActionRows, 0)
 	content := p.renderContent(width, contentHeight)
 
 	sourceURL := truncateTableText(p.sourcePanelURL(), max(width, 1))

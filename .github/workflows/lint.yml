@@ -18,9 +18,11 @@ jobs:
         run: echo "version=$(awk '$1 == "go" {print $2; exit}' go.mod)" >> "$GITHUB_OUTPUT"
 
       - name: Check lint language minimum
+        env:
+          GO_MINIMUM: ${{ steps.go-minimum.outputs.version }}
         run: |
           want="$(awk '$1 == "go:" {gsub(/\"/, "", $2); print $2; exit}' .golangci.yml)"
-          have="${{ steps.go-minimum.outputs.version }}"
+          have="$GO_MINIMUM"
           if [ -z "$want" ] || [ "$have" != "$want" ]; then
             echo "go.mod ($have) and .golangci.yml ($want) differ or cannot be parsed"
             exit 1
