@@ -3,6 +3,7 @@ package grafanatui
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
@@ -326,9 +327,11 @@ func applyFieldProperty(
 			return
 		}
 		var links []grafana.DashboardLink
-		if err := json.Unmarshal(raw, &links); err == nil {
-			config.links = links
+		if err := json.Unmarshal(raw, &links); err != nil {
+			slog.Debug("ignoring malformed field links", "error", err)
+			return
 		}
+		config.links = links
 	}
 }
 

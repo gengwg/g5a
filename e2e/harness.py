@@ -114,25 +114,31 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
     raw = bytearray()
     try:
         fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 100, 0, 0))
+        cursor = 0
         for expected, event in actions:
-            deadline = time.monotonic() + 12
-            start = len(raw)
-            while expected and expected.encode() not in raw[start:]:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise AssertionError(f"terminal did not display {expected!r}")
-                readable, _, _ = select.select([terminal], [], [], min(remaining, 0.2))
-                if readable:
-                    try:
-                        raw.extend(os.read(terminal, 65536))
-                    except OSError as error:
-                        _, status = os.waitpid(pid, 0)
-                        raise RuntimeError(
-                            f"terminal closed before displaying {expected!r}; status={status}"
-                        ) from error
-                finished, status = os.waitpid(pid, os.WNOHANG)
-                if finished == pid:
-                    raise RuntimeError(f"terminal exited early: {status}")
+            if expected:
+                encoded = expected.encode()
+                deadline = time.monotonic() + 12
+                while True:
+                    index = raw.find(encoded, cursor)
+                    if index >= 0:
+                        cursor = index + len(encoded)
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise AssertionError(f"terminal did not display {expected!r}")
+                    readable, _, _ = select.select([terminal], [], [], min(remaining, 0.2))
+                    if readable:
+                        try:
+                            raw.extend(os.read(terminal, 65536))
+                        except OSError as error:
+                            status = reap_with_deadline(pid)
+                            raise RuntimeError(
+                                f"terminal closed before displaying {expected!r}; status={status}"
+                            ) from error
+                    finished, status = os.waitpid(pid, os.WNOHANG)
+                    if finished == pid:
+                        raise RuntimeError(f"terminal exited early: {status}")
             if event is not None:
                 os.write(terminal, event)
                 time.sleep(0.25)
@@ -163,7 +169,7 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
         except ProcessLookupError:
             pass
         try:
-            os.waitpid(pid, 0)
+            reap_with_deadline(pid)
         except ChildProcessError:
             pass
         os.close(terminal)
@@ -171,6 +177,21 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
     text = ANSI.sub("", raw.decode("utf-8", errors="replace"))
     output_path.with_suffix(".stripped.txt").write_text(text)
     return text, bytes(raw)
+
+
+def reap_with_deadline(pid, timeout_seconds=2):
+    """Reap a child without allowing a broken PTY to hang the test."""
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        finished, status = os.waitpid(pid, os.WNOHANG)
+        if finished == pid:
+            return status
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return os.waitpid(pid, 0)[1]
 
 
 def wait_for_file(path, timeout_seconds=5):
