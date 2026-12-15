@@ -127,7 +127,10 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
                     try:
                         raw.extend(os.read(terminal, 65536))
                     except OSError as error:
-                        raise RuntimeError(f"terminal closed before displaying {expected!r}") from error
+                        _, status = os.waitpid(pid, 0)
+                        raise RuntimeError(
+                            f"terminal closed before displaying {expected!r}; status={status}"
+                        ) from error
                 finished, status = os.waitpid(pid, os.WNOHANG)
                 if finished == pid:
                     raise RuntimeError(f"terminal exited early: {status}")

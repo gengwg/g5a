@@ -278,6 +278,22 @@ func TestConfiguredLinkUsesOnlyExplicitContext(t *testing.T) {
 	}
 }
 
+func TestConfiguredLinksKeepDifferentDestinations(t *testing.T) {
+	t.Parallel()
+
+	panel := grafana.Panel{FieldConfig: json.RawMessage(`{"defaults":{"links":[
+		{"title":"Detail", "url":"/d/detail?var-region=west&from=now-1h&to=now"},
+		{"title":"Detail", "url":"/d/detail?var-region=east&from=now-2h&to=now"}
+	]}}`)}
+	links := panelLinks(panel, nil, labeledSeriesResult("alpha"), nil, grafana.TimeRange{})
+	if len(links) != 2 {
+		t.Fatalf("links with distinct variables/time were deduplicated: %#v", links)
+	}
+	if links[0].variables["region"] != "west" || links[1].variables["region"] != "east" {
+		t.Fatalf("unexpected destination contexts: %#v", links)
+	}
+}
+
 func TestPanelLinksCompletePartialTimeRange(t *testing.T) {
 	t.Parallel()
 

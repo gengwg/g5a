@@ -127,7 +127,8 @@ func configuredPanelLinks(
 				config := applyFieldConfig(resolveFieldConfig(field.Config, field.Name), panel.FieldConfig, field.Name)
 				for _, configured := range config.links {
 					link, ok := interpolatePanelLink(configured, labels, variables, timeRange)
-					key := link.dashboardUID + "\x00" + strconv.Itoa(link.panelID) + "\x00" + link.title
+					key := link.dashboardUID + "\x00" + strconv.Itoa(link.panelID) + "\x00" + link.title +
+						"\x00" + allVariablesQuery(link.variables) + "\x00" + timeRangeQuery(link.timeRange)
 					if ok && !seen[key] {
 						links = append(links, link)
 						seen[key] = true
