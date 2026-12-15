@@ -2,6 +2,7 @@
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,14 +12,23 @@ from harness import artifact, fixture_path, run_mouse_tui, sgr_mouse, wait_for_s
 
 
 def main():
-    server = subprocess.Popen([sys.executable, str(fixture_path("mouse_server.py"))])
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server_env = os.environ.copy()
+    server_env["G5A_MOUSE_PORT"] = str(port)
+    server_env["G5A_MOUSE_CAPTURE"] = "mouse-queries.json"
+    server = subprocess.Popen(
+        [sys.executable, str(fixture_path("mouse_server.py"))], env=server_env
+    )
+    base_url = f"http://127.0.0.1:{port}"
     browser_capture = artifact("browser-url.txt")
     query_capture = artifact("mouse-queries.json")
     for path in (browser_capture, query_capture):
         if path.exists():
             path.unlink()
     try:
-        wait_for_server("http://127.0.0.1:18089/api/dashboards/uid/overview")
+        wait_for_server(base_url + "/api/dashboards/uid/overview")
         with tempfile.TemporaryDirectory(prefix="g5a-browser-") as directory:
             launcher = Path(directory) / "xdg-open"
             launcher.write_text(
@@ -40,13 +50,13 @@ def main():
                 ("Summary", None),
             ]
             text, raw = run_mouse_tui(
-                "http://127.0.0.1:18089/d/overview?from=1700000000000&to=1700003600000&var-region=alpha",
+                base_url + "/d/overview?from=1700000000000&to=1700003600000&var-region=alpha",
                 actions, env=env,
             )
 
         assert b"\x1b[?1002h" in raw and b"\x1b[?1006h" in raw
         assert browser_capture.read_text().strip() == (
-            "http://127.0.0.1:18089/d/overview?viewPanel=102"
+            base_url + "/d/overview?viewPanel=102"
             "&from=1700000000000&to=1700003600000&var-datasource=prom1&var-region=alpha"
         )
         queries = [json.loads(line) for line in query_capture.read_text().splitlines()]

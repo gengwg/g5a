@@ -92,10 +92,9 @@ def run_tui(url, output_path, wait_seconds=6, keys="", key_delay_seconds=0):
     return text
 
 
-def sgr_mouse(x, y, button=0, release=False):
-    """Return an SGR mouse event for zero-based terminal coordinates."""
-    suffix = "m" if release else "M"
-    return f"\x1b[<{button};{x + 1};{y + 1}{suffix}".encode()
+def sgr_mouse(x, y, button=0):
+    """Return an SGR mouse press event for zero-based terminal coordinates."""
+    return f"\x1b[<{button};{x + 1};{y + 1}M".encode()
 
 
 def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
