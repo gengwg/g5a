@@ -1,7 +1,7 @@
 """Linux PTY harness for synthetic, read-only terminal integration tests."""
 
-import os
 import fcntl
+import os
 import pty
 import re
 import select
@@ -149,7 +149,7 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
         raise
     finally:
         try:
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         try:
@@ -159,5 +159,5 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
         os.close(terminal)
     output_path.write_bytes(raw)
     text = ANSI.sub("", raw.decode("utf-8", errors="replace"))
-    output_path.with_suffix(".txt").write_text(text)
+    output_path.with_suffix(".stripped.txt").write_text(text)
     return text, bytes(raw)

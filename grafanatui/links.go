@@ -1,6 +1,7 @@
 package grafanatui
 
 import (
+	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
@@ -213,6 +214,7 @@ func interpolatePanelLink(
 		return url.QueryEscape(value)
 	})
 	if !resolved || strings.Contains(rawURL, "$") {
+		slog.Debug("dropping unresolved panel link")
 		return panelLink{}, false
 	}
 

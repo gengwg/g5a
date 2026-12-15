@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"time"
 )
 
 var (
@@ -25,7 +26,9 @@ func openInBrowser(rawURL string) error {
 	if err != nil {
 		return err
 	}
-	command := exec.CommandContext(context.Background(), name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, name, args...)
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("starting browser launcher: %w", err)
 	}

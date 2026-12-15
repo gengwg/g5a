@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from harness import artifact
 
 capture_lock = threading.Lock()
+CAPTURE_PATH = artifact("mouse-queries.json")
+CAPTURE_PATH.write_text("")
 
 
 def panel(panel_id, panel_type, title, y, expression):
@@ -73,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        capture_path = artifact("mouse-queries.json")
+        capture_path = CAPTURE_PATH
         with capture_lock, capture_path.open("a") as capture:
             for query in payload["queries"]:
                 capture.write(json.dumps({

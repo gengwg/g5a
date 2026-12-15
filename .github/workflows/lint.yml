@@ -17,6 +17,9 @@ jobs:
         id: go-minimum
         run: echo "version=$(awk '$1 == "go" {print $2; exit}' go.mod)" >> "$GITHUB_OUTPUT"
 
+      - name: Check lint language minimum
+        run: test "${{ steps.go-minimum.outputs.version }}" = "$(awk '/^  go:/ {gsub(/\"/, "", $2); print $2; exit}' .golangci.yml)"
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: ${{ steps.go-minimum.outputs.version }} # Lint at the language minimum; tests and releases use go.mod's toolchain.
