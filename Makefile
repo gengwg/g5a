@@ -23,7 +23,7 @@ test-terminal:
 	work_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/g5a-terminal-build.XXXXXX"); \
 	trap 'rm -rf "$$work_dir"' EXIT; \
 	go build -o "$$work_dir/g5a" ./cmd/g5a; \
-	for suite in e2e_g5a.py e2e_row_repeats.py e2e_v2_layouts.py; do \
+	for suite in e2e_g5a.py e2e_row_repeats.py e2e_v2_layouts.py e2e_mouse.py; do \
 		G5A_BINARY="$$work_dir/g5a" $(PYTHON) "e2e/$$suite"; \
 	done
 

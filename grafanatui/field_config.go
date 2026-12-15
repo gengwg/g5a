@@ -34,6 +34,7 @@ type resolvedFieldConfig struct {
 	cellOptions json.RawMessage
 	width       int
 	align       string
+	links       []grafana.DashboardLink
 }
 
 type fieldMapping struct {
@@ -319,6 +320,15 @@ func applyFieldProperty(
 		}
 	case "custom.align":
 		applyStringProperty(raw, isNull, &config.align)
+	case "links":
+		if isNull {
+			config.links = nil
+			return
+		}
+		var links []grafana.DashboardLink
+		if err := json.Unmarshal(raw, &links); err == nil {
+			config.links = links
+		}
 	}
 }
 

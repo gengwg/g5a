@@ -40,6 +40,53 @@ func TestZoomedPanelTimeRangeAppliesToDashboardOnReturn(t *testing.T) {
 	}
 }
 
+func TestDrilldownDoesNotInheritStartupTime(t *testing.T) {
+	t.Parallel()
+
+	explicit := newDashboardView(nil, "explicit")
+	explicit.preserveTimeRange = true
+	explicit.timeRange = grafana.TimeRange{From: testLast24Hours, To: "now"}
+	tests := []struct {
+		name          string
+		destination   view
+		wantFrom      string
+		wantPreserved bool
+	}{
+		{name: "dashboard explicit", destination: explicit, wantFrom: testLast24Hours, wantPreserved: true},
+		{name: "dashboard defaults", destination: newDashboardView(nil, "implicit"), wantFrom: defaultTimeFrom},
+		{name: "panel defaults", destination: newPanelView(nil, "panel"), wantFrom: defaultTimeFrom},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			app := &App{
+				timeRange:    grafana.TimeRange{From: "1700000000000", To: "1700003600000"},
+				timeRangeSet: true,
+			}
+			app.Update(pushDrilldownViewMsg{v: test.destination})
+			if len(app.views) == 0 || app.views[len(app.views)-1] != test.destination {
+				t.Fatal("drill-down destination was not pushed")
+			}
+			gotRange, gotPreserved := destinationTimeRange(test.destination)
+			if gotRange.From != test.wantFrom || gotRange.To != "now" || gotPreserved != test.wantPreserved {
+				t.Fatalf("destination time = %#v, preserve=%v; want from=%q to=now, preserve=%v",
+					gotRange, gotPreserved, test.wantFrom, test.wantPreserved)
+			}
+		})
+	}
+}
+
+func destinationTimeRange(destination view) (grafana.TimeRange, bool) {
+	switch typed := destination.(type) {
+	case *dashboardView:
+		return typed.timeRange, typed.preserveTimeRange
+	case *panelView:
+		return typed.timeRange, typed.preserveTimeRange
+	default:
+		return grafana.TimeRange{}, false
+	}
+}
+
 func TestAppDashboardRefreshHiddenByPanelOnlyRefreshesPanel(t *testing.T) {
 	t.Parallel()
 

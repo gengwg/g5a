@@ -1,10 +1,16 @@
 """Linux PTY harness for synthetic, read-only terminal integration tests."""
 
 import os
+import fcntl
+import pty
 import re
+import select
 import shlex
+import signal
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 import urllib.request
 from pathlib import Path
@@ -84,3 +90,67 @@ def run_tui(url, output_path, wait_seconds=6, keys="", key_delay_seconds=0):
         )
     output_path.write_text(text)
     return text
+
+
+def sgr_mouse(x, y, button=0, release=False):
+    """Return an SGR mouse event for zero-based terminal coordinates."""
+    suffix = "m" if release else "M"
+    return f"\x1b[<{button};{x + 1};{y + 1}{suffix}".encode()
+
+
+def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
+    """Drive the real binary through a PTY with (expected text, bytes) steps."""
+    output_path = Path(output_path)
+    if not output_path.is_absolute():
+        output_path = artifact(output_path)
+    if not BINARY.is_file():
+        raise RuntimeError(f"terminal test binary not found: {BINARY}")
+
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.execve(BINARY, [str(BINARY), "--url", url], env or os.environ.copy())
+    raw = bytearray()
+    try:
+        fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 100, 0, 0))
+        for expected, event in actions:
+            deadline = time.monotonic() + 12
+            start = len(raw)
+            while expected and expected.encode() not in raw[start:]:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AssertionError(f"terminal did not display {expected!r}")
+                readable, _, _ = select.select([terminal], [], [], min(remaining, 0.2))
+                if readable:
+                    raw.extend(os.read(terminal, 65536))
+            if event is not None:
+                os.write(terminal, event)
+                time.sleep(0.25)
+        os.write(terminal, b"q")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            readable, _, _ = select.select([terminal], [], [], 0.1)
+            if readable:
+                try:
+                    raw.extend(os.read(terminal, 65536))
+                except OSError:
+                    break
+            finished, status = os.waitpid(pid, os.WNOHANG)
+            if finished == pid:
+                if status != 0:
+                    raise RuntimeError(f"terminal exited with status {status}")
+                break
+        else:
+            raise RuntimeError("terminal did not exit after q")
+    except Exception:
+        output_path.write_bytes(raw)
+        raise
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        os.close(terminal)
+    output_path.write_bytes(raw)
+    text = ANSI.sub("", raw.decode("utf-8", errors="replace"))
+    output_path.with_suffix(".txt").write_text(text)
+    return text, bytes(raw)

@@ -1,6 +1,7 @@
 module github.com/gengwg/g5a
 
 go 1.26.11
+toolchain go1.27.5
 
 require (
 	github.com/NimbleMarkets/ntcharts v0.5.2
