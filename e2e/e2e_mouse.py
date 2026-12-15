@@ -50,7 +50,10 @@ def main():
             "&from=1700000000000&to=1700003600000&var-datasource=prom1&var-region=alpha"
         )
         queries = [json.loads(line) for line in query_capture.read_text().splitlines()]
-        target = next(item for item in queries if item["expr"].startswith("region_detail"))
+        target = next(
+            (item for item in queries if item["expr"].startswith("region_detail")), None
+        )
+        assert target is not None, [item["expr"] for item in queries]
         assert target == {
             "from": "1700001000000", "to": "1700004600000",
             "expr": 'region_detail{region="alpha"}', "datasource": "prom1",

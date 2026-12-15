@@ -124,7 +124,13 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
                     raise AssertionError(f"terminal did not display {expected!r}")
                 readable, _, _ = select.select([terminal], [], [], min(remaining, 0.2))
                 if readable:
-                    raw.extend(os.read(terminal, 65536))
+                    try:
+                        raw.extend(os.read(terminal, 65536))
+                    except OSError as error:
+                        raise RuntimeError(f"terminal closed before displaying {expected!r}") from error
+                finished, status = os.waitpid(pid, os.WNOHANG)
+                if finished == pid:
+                    raise RuntimeError(f"terminal exited early: {status}")
             if event is not None:
                 os.write(terminal, event)
                 time.sleep(0.25)

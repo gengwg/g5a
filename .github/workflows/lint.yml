@@ -18,7 +18,13 @@ jobs:
         run: echo "version=$(awk '$1 == "go" {print $2; exit}' go.mod)" >> "$GITHUB_OUTPUT"
 
       - name: Check lint language minimum
-        run: test "${{ steps.go-minimum.outputs.version }}" = "$(awk '/^  go:/ {gsub(/\"/, "", $2); print $2; exit}' .golangci.yml)"
+        run: |
+          want="$(awk '$1 == "go:" {gsub(/\"/, "", $2); print $2; exit}' .golangci.yml)"
+          have="${{ steps.go-minimum.outputs.version }}"
+          if [ -z "$want" ] || [ "$have" != "$want" ]; then
+            echo "go.mod ($have) and .golangci.yml ($want) differ or cannot be parsed"
+            exit 1
+          fi
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -32,4 +38,4 @@ jobs:
       - name: govulncheck
         env:
           GOTOOLCHAIN: go1.27.5 # The lint parser uses the older language minimum; scan with the patched release toolchain.
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@ef4cb2f7cae47fe3e21fc596455f694951867b29 ./...

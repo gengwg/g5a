@@ -377,6 +377,7 @@ func (p *panelView) openSourcePanel() (view, tea.Cmd) {
 	if len(p.panels) == 0 {
 		return p, nil
 	}
+	// Only the internally constructed, configured-origin source URL reaches the browser.
 	rawURL := p.sourcePanelURL()
 
 	return p, func() tea.Msg {

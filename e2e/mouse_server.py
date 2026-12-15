@@ -74,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/ds/query":
             self.send_error(404)
             return
-        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         capture_path = CAPTURE_PATH
         with capture_lock, capture_path.open("a") as capture:
             for query in payload["queries"]:
