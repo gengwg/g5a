@@ -57,6 +57,7 @@ type dashboardView struct {
 	bodyCache map[string]panelBodyCache
 
 	variableValues    map[string]string
+	initialVariables  map[string]string
 	variableOptions   map[string][]string
 	timeRange         grafana.TimeRange
 	preserveTimeRange bool
@@ -124,9 +125,59 @@ func (d *dashboardView) Update(msg tea.Msg) (view, tea.Cmd) {
 		return d, d.resolveVariables()
 	case tea.KeyMsg:
 		return d.handleKeyMsg(msg)
+	case tea.MouseMsg:
+		return d.handleMouseMsg(msg)
 	default:
 		return d, nil
 	}
+}
+
+func (d *dashboardView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
+	if d.err != nil {
+		return d, nil
+	}
+	x, y := msg.X, msg.Y-chromeHeaderHeight
+	if !pointInArea(x, y, d.width, d.height) {
+		return d, nil
+	}
+
+	if msg.Button == tea.MouseButtonWheelUp {
+		d.scrollBy(-3)
+		return d, nil
+	}
+	if msg.Button == tea.MouseButtonWheelDown {
+		d.scrollBy(3)
+		return d, nil
+	}
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return d, nil
+	}
+
+	index, ok := d.panelIndexAt(x, y)
+	if !ok {
+		return d, nil
+	}
+	if index == d.selected {
+		return d.openSelectedPanel()
+	}
+	d.selected = index
+	d.ensureSelectionVisible()
+
+	return d, nil
+}
+
+func (d *dashboardView) panelIndexAt(x, y int) (int, bool) {
+	for _, rect := range layoutPanelInstances(d.instances, max(d.width, 1)) {
+		if pointInArea(x-rect.X, y+d.scroll-rect.Y, rect.W, rect.H) {
+			return rect.InstanceIndex, true
+		}
+	}
+
+	return 0, false
+}
+
+func pointInArea(x, y, width, height int) bool {
+	return x >= 0 && x < width && y >= 0 && y < height
 }
 
 func (d *dashboardView) handleDashboardLoaded(
@@ -161,6 +212,7 @@ func (d *dashboardView) handleVariablesResolved(
 	}
 	d.variableOptions = msg.options
 	d.variableValues = msg.defaults
+	d.initialVariables = nil
 	d.err = nil
 	d.expandPanels()
 
@@ -265,6 +317,9 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 	variables := d.dashboard.Templating.List
 	timeRange := d.timeRange
 	selections := cloneVariableValues(d.variableValues)
+	if selections == nil {
+		selections = cloneVariableValues(d.initialVariables)
+	}
 	previousOptions := cloneVariableOptions(d.variableOptions)
 
 	return func() tea.Msg {

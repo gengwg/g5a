@@ -62,6 +62,7 @@ type App struct {
 // Navigation and lifecycle messages.
 type (
 	pushViewMsg           struct{ v view }
+	pushDrilldownViewMsg  struct{ v view }
 	popViewMsg            struct{}
 	setTimeRangeMsg       struct{ timeRange grafana.TimeRange }
 	popAndSetTimeRangeMsg struct{ timeRange grafana.TimeRange }
@@ -122,6 +123,10 @@ func (a *App) configureDashboardView(dashboard *dashboardView) {
 		dashboard.timeRange = a.timeRange
 		dashboard.preserveTimeRange = true
 	}
+	a.configureDashboardRefresh(dashboard)
+}
+
+func (a *App) configureDashboardRefresh(dashboard *dashboardView) {
 	if a.refreshSet {
 		dashboard.refresh = a.refresh
 		dashboard.refreshSet = true
@@ -164,8 +169,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.handleDashboardPanelResult(msg)
 	case tea.KeyMsg:
 		return a.handleKeyMsg(msg)
+	case tea.MouseMsg:
+		if a.showHelp {
+			return a, nil
+		}
+		return a.delegateToActiveView(msg)
 	case pushViewMsg:
-		return a.handlePushView(msg)
+		return a.handlePushView(msg, false)
+	case pushDrilldownViewMsg:
+		return a.handlePushView(pushViewMsg(msg), true)
 	case popViewMsg:
 		return a.handlePopView()
 	case popAndSetTimeRangeMsg:
@@ -318,12 +330,16 @@ func (a *App) handlePopAndForwardDynamic(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // handlePushView pushes a new view onto the stack.
-func (a *App) handlePushView(msg pushViewMsg) (tea.Model, tea.Cmd) {
-	if pv, ok := msg.v.(*panelView); ok && !pv.preserveTimeRange {
+func (a *App) handlePushView(msg pushViewMsg, drilldown bool) (tea.Model, tea.Cmd) {
+	if pv, ok := msg.v.(*panelView); ok && !pv.preserveTimeRange && !drilldown {
 		pv.timeRange = a.timeRange
 	}
 	if dashboard, ok := msg.v.(*dashboardView); ok {
-		a.configureDashboardView(dashboard)
+		if drilldown {
+			a.configureDashboardRefresh(dashboard)
+		} else {
+			a.configureDashboardView(dashboard)
+		}
 	}
 
 	a.views = append(a.views, msg.v)

@@ -142,7 +142,7 @@ func run(f flags) error {
 		InitialVariables: parts.variables,
 	})
 
-	program := tea.NewProgram(app, tea.WithAltScreen())
+	program := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err = program.Run(); err != nil {
 		return fmt.Errorf("running TUI: %w", err)
 	}

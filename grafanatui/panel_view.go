@@ -3,6 +3,7 @@ package grafanatui
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,6 +14,11 @@ import (
 )
 
 // Messages for async dashboard and panel data loading.
+const (
+	panelTitleRows  = 1 // panel title
+	panelActionRows = 2 // source URL and drill-down links
+)
+
 type (
 	dashboardLoadedMsg struct{ dashboard *grafana.Dashboard }
 	panelDataMsg       struct {
@@ -23,6 +29,7 @@ type (
 		err        error
 		generation int
 	}
+	browserErrorMsg struct{ err error }
 )
 
 // panelView shows one panel at a time with navigation.
@@ -49,6 +56,8 @@ type panelView struct {
 	variablesReady            bool
 	variableResolutionPending bool
 	cancel                    context.CancelFunc
+	openURL                   func(string) error
+	linkAreas                 []panelLinkArea
 }
 
 // newPanelView creates a panel view that will load the given
@@ -70,6 +79,7 @@ func newPanelView(client *grafana.Client, uid string) *panelView {
 		variableValues:  nil,
 		variableOptions: nil,
 		initialPanelID:  0,
+		openURL:         openInBrowser,
 	}
 }
 
@@ -101,6 +111,11 @@ func (p *panelView) Update(msg tea.Msg) (view, tea.Cmd) {
 		return p.jumpToPanel(msg.index)
 	case tea.KeyMsg:
 		return p.handleKeyMsgGuarded(msg)
+	case tea.MouseMsg:
+		return p.handleMouseMsg(msg)
+	case browserErrorMsg:
+		p.err = msg.err
+		return p, nil
 	default:
 		return p, nil
 	}
@@ -295,6 +310,8 @@ func (p *panelView) handleKeyMsgGuarded(msg tea.KeyMsg) (view, tea.Cmd) {
 }
 
 // handleKeyMsg processes key events for the panel view.
+//
+//nolint:cyclop // keyboard command routing is centralized here
 func (p *panelView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 	switch msg.String() {
 	case "k", keyUp:
@@ -311,11 +328,99 @@ func (p *panelView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 		return p.openSeriesFilter()
 	case "r":
 		return p, p.fetchPanelData()
+	case "o":
+		return p.openSourcePanel()
+	case "d":
+		return p.openDrilldown(0)
 	case keyEsc:
 		return p, func() tea.Msg { return popViewMsg{} }
 	default:
 		return p, nil
 	}
+}
+
+func (p *panelView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return p, nil
+	}
+	if !p.mouseReady() {
+		return p, nil
+	}
+	y := msg.Y - chromeHeaderHeight - panelTitleRows
+	if p.sourceURLContains(msg.X, y) {
+		return p.openSourcePanel()
+	}
+	if index, ok := p.drilldownLinkAt(msg.X, y); ok {
+		return p.openDrilldown(index)
+	}
+
+	return p, nil
+}
+
+func (p *panelView) mouseReady() bool {
+	return p.dashboard != nil && p.variablesReady && len(p.panels) > 0
+}
+
+func (p *panelView) sourceURLContains(x, y int) bool {
+	return y == 0 && pointInArea(x, 0, min(p.width, lipgloss.Width(p.sourcePanelURL())), 1)
+}
+
+func (p *panelView) drilldownLinkAt(x, y int) (int, bool) {
+	if y != 1 {
+		return 0, false
+	}
+	for _, area := range p.linkAreas {
+		if x >= area.start && x < area.end {
+			return area.index, true
+		}
+	}
+
+	return 0, false
+}
+
+func (p *panelView) openSourcePanel() (view, tea.Cmd) {
+	if len(p.panels) == 0 {
+		return p, nil
+	}
+	// Only the internally constructed, configured-origin source URL reaches the browser.
+	rawURL := p.sourcePanelURL()
+
+	return p, func() tea.Msg {
+		if err := p.openURL(rawURL); err != nil {
+			return browserErrorMsg{err: fmt.Errorf("opening browser: %w", err)}
+		}
+
+		return nil
+	}
+}
+
+func (p *panelView) openDrilldown(index int) (view, tea.Cmd) {
+	links := panelLinks(p.panels[p.index], p.dashboard.Panels, p.data, p.variableValues, p.timeRange)
+	if index < 0 || index >= len(links) {
+		return p, nil
+	}
+	link := links[index]
+	var target view
+	if link.panelID > 0 {
+		next := newPanelView(p.client, link.dashboardUID)
+		next.initialPanelID = link.panelID
+		next.initialVariables = cloneVariableValues(link.variables)
+		next.preserveTimeRange = link.preserveTimeRange
+		if link.preserveTimeRange {
+			next.timeRange = link.timeRange
+		}
+		target = next
+	} else {
+		next := newDashboardView(p.client, link.dashboardUID)
+		next.initialVariables = cloneVariableValues(link.variables)
+		next.preserveTimeRange = link.preserveTimeRange
+		if link.preserveTimeRange {
+			next.timeRange = link.timeRange
+		}
+		target = next
+	}
+
+	return p, func() tea.Msg { return pushDrilldownViewMsg{v: target} }
 }
 
 // navigatePanel moves to the next or previous panel.
@@ -479,6 +584,7 @@ func (p *panelView) fetchPanelData() tea.Cmd {
 func (p *panelView) View(width, height int) string {
 	p.width = width
 	p.height = height
+	p.linkAreas = nil
 
 	if p.dashboard == nil {
 		if p.err != nil {
@@ -493,10 +599,39 @@ func (p *panelView) View(width, height int) string {
 	}
 
 	titleBar := p.renderTitleBar(width)
-	contentHeight := max(height-2, 0) //nolint:mnd // title + blank line
+	contentHeight := max(height-panelTitleRows-panelActionRows, 0)
 	content := p.renderContent(width, contentHeight)
 
-	return titleBar + "\n" + content
+	sourceURL := truncateTableText(p.sourcePanelURL(), max(width, 1))
+	sourceStyle := lipgloss.NewStyle().Underline(true).Foreground(lipgloss.Color("#00FFFF"))
+
+	return titleBar + "\n" + sourceStyle.Render(sourceURL) + "\n" + p.renderDrilldownLinks(width) + "\n" + content
+}
+
+func (p *panelView) renderDrilldownLinks(width int) string {
+	links := panelLinks(p.panels[p.index], p.dashboard.Panels, p.data, p.variableValues, p.timeRange)
+	p.linkAreas = nil
+	if len(links) == 0 {
+		return ""
+	}
+
+	const prefix = "Links: "
+	line := prefix
+	style := lipgloss.NewStyle().Underline(true).Foreground(lipgloss.Color("#00FFFF"))
+	for index, link := range links {
+		label := "[" + link.title + "]"
+		if lipgloss.Width(line)+lipgloss.Width(label) > width {
+			break
+		}
+		start := lipgloss.Width(line)
+		line += style.Render(label)
+		p.linkAreas = append(p.linkAreas, panelLinkArea{start: start, end: start + lipgloss.Width(label), index: index})
+		if index+1 < len(links) {
+			line += " "
+		}
+	}
+
+	return line
 }
 
 // renderTitleBar renders the panel title and index.
@@ -510,19 +645,30 @@ func (p *panelView) renderTitleBar(width int) string {
 			Dark:  colorDarkText,
 		})
 
-	panelURL := fmt.Sprintf(
-		"%s/d/%s?viewPanel=%d",
-		p.client.BaseURL(), p.uid, panel.ID,
-	)
-
 	title := fmt.Sprintf(
-		" %s  (%d/%d)  %s",
-		panel.Title, p.index+1, len(p.panels), panelURL,
+		" %s  (%d/%d)",
+		panel.Title, p.index+1, len(p.panels),
 	)
+	title = truncateTableText(title, max(width, 1))
 
 	return titleStyle.Render(
 		lipgloss.NewStyle().Width(width).Render(title),
 	)
+}
+
+func (p *panelView) sourcePanelURL() string {
+	rawURL := fmt.Sprintf(
+		"%s/d/%s?viewPanel=%d",
+		strings.TrimRight(p.client.BaseURL(), "/"),
+		url.PathEscape(p.uid),
+		p.panels[p.index].ID,
+	)
+	rawURL += "&" + timeRangeQuery(p.timeRange)
+	if variables := allVariablesQuery(p.variableValues); variables != "" {
+		rawURL += "&" + variables
+	}
+
+	return rawURL
 }
 
 // renderContent renders either loading state, error, or panel data.
@@ -605,6 +751,14 @@ func (p *panelView) KeyBindings() []key.Binding {
 		key.NewBinding(
 			key.WithKeys("r"),
 			key.WithHelp("r", "refresh"),
+		),
+		key.NewBinding(
+			key.WithKeys("o"),
+			key.WithHelp("o", "browser"),
+		),
+		key.NewBinding(
+			key.WithKeys("d"),
+			key.WithHelp("d", "drill down"),
 		),
 		key.NewBinding(
 			key.WithKeys(keyEsc),
