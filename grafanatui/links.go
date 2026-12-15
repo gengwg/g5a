@@ -65,6 +65,8 @@ func panelLinks(
 	return links
 }
 
+// existingVariableLink returns a field link and concrete variable substitutions
+// when all of its field-label placeholders can be resolved.
 func existingVariableLink(
 	panels []grafana.Panel,
 	variables map[string]string,

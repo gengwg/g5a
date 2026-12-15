@@ -8,12 +8,18 @@ on:
 jobs:
   golangci-lint:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Read Go language minimum
+        id: go-minimum
+        run: echo "version=$(awk '$1 == "go" {print $2; exit}' go.mod)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: '1.26.11' # Lint at the language minimum; tests and releases use go.mod's toolchain.
+          go-version: ${{ steps.go-minimum.outputs.version }} # Lint at the language minimum; tests and releases use go.mod's toolchain.
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
@@ -22,5 +28,5 @@ jobs:
 
       - name: govulncheck
         env:
-          GOTOOLCHAIN: go1.27.5
+          GOTOOLCHAIN: go1.27.5 # The lint parser uses the older language minimum; scan with the patched release toolchain.
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

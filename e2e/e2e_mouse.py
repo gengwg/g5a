@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,9 @@ def main():
         wait_for_server("http://127.0.0.1:18089/api/dashboards/uid/overview")
         with tempfile.TemporaryDirectory(prefix="g5a-browser-") as directory:
             launcher = Path(directory) / "xdg-open"
-            launcher.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" > {browser_capture}\n')
+            launcher.write_text(
+                f'#!/bin/sh\nprintf "%s\\n" "$1" > {shlex.quote(str(browser_capture))}\n'
+            )
             launcher.chmod(0o755)
             env = os.environ.copy()
             env["PATH"] = str(directory) + os.pathsep + env["PATH"]

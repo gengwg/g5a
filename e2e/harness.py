@@ -108,7 +108,10 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
 
     pid, terminal = pty.fork()
     if pid == 0:
-        os.execve(BINARY, [str(BINARY), "--url", url], env or os.environ.copy())
+        try:
+            os.execve(BINARY, [str(BINARY), "--url", url], env or os.environ.copy())
+        finally:
+            os._exit(127)
     raw = bytearray()
     try:
         fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 100, 0, 0))
@@ -136,8 +139,8 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
                     break
             finished, status = os.waitpid(pid, os.WNOHANG)
             if finished == pid:
-                if status != 0:
-                    raise RuntimeError(f"terminal exited with status {status}")
+                if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+                    raise RuntimeError(f"terminal exited abnormally: {status}")
                 break
         else:
             raise RuntimeError("terminal did not exit after q")
@@ -148,6 +151,10 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
+            pass
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
             pass
         os.close(terminal)
     output_path.write_bytes(raw)
