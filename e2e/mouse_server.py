@@ -56,8 +56,6 @@ REGION = {
 
 
 class Handler(BaseHTTPRequestHandler):
-    capture_path = None
-
     def do_GET(self):
         parsed = self.path.split("?", 1)[0]
         if parsed == "/api/dashboards/uid/overview":
@@ -76,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-        capture_path = self.capture_path
+        capture_path = self.server.capture_path
         with capture_lock, capture_path.open("a") as capture:
             for query in payload["queries"]:
                 capture.write(json.dumps({
@@ -108,7 +106,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    Handler.capture_path = artifact(os.environ.get("G5A_MOUSE_CAPTURE", "mouse-queries.json"))
-    Handler.capture_path.write_text("")
     port = int(os.environ.get("G5A_MOUSE_PORT", "18089"))
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.capture_path = artifact(os.environ.get("G5A_MOUSE_CAPTURE", "mouse-queries.json"))
+    server.capture_path.write_text("")
+    server.serve_forever()

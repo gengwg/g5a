@@ -138,7 +138,14 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
                             ) from error
                     finished, status = os.waitpid(pid, os.WNOHANG)
                     if finished == pid:
-                        raise RuntimeError(f"terminal exited early: {status}")
+                        while select.select([terminal], [], [], 0)[0]:
+                            try:
+                                raw.extend(os.read(terminal, 65536))
+                            except OSError:
+                                break
+                        raise RuntimeError(
+                            f"terminal exited early: status={status}, output tail={bytes(raw[-500:])!r}"
+                        )
             if event is not None:
                 os.write(terminal, event)
                 time.sleep(0.25)
@@ -152,6 +159,9 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
                 try:
                     raw.extend(os.read(terminal, 65536))
                 except OSError:
+                    status = reap_with_deadline(pid)
+                    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+                        raise RuntimeError(f"terminal exited abnormally: {status}")
                     break
             finished, status = os.waitpid(pid, os.WNOHANG)
             if finished == pid:
@@ -198,7 +208,7 @@ def wait_for_file(path, timeout_seconds=5):
     """Wait for an asynchronous side effect before quitting the TUI."""
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if path.exists() and path.stat().st_size > 0:
+        if path.exists() and path.read_text().endswith("\n"):
             return
         time.sleep(0.05)
     raise AssertionError(f"timed out waiting for {path}")
