@@ -27,6 +27,7 @@ def main():
             launcher.chmod(0o755)
             env = os.environ.copy()
             env["PATH"] = str(directory) + os.pathsep + env["PATH"]
+            env["G5A_BROWSER_CAPTURE"] = str(browser_capture)
             actions = [
                 ("Regional request rate", sgr_mouse(5, 10)),
                 (None, sgr_mouse(5, 10)),

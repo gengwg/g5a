@@ -27,12 +27,13 @@ func openInBrowser(rawURL string) error {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	command := exec.CommandContext(ctx, name, args...)
 	if err := command.Start(); err != nil {
+		cancel()
 		return fmt.Errorf("starting browser launcher: %w", err)
 	}
 	go func() {
+		defer cancel()
 		if err := command.Wait(); err != nil {
 			slog.Warn("browser launcher failed", "error", err)
 		}

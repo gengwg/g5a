@@ -128,6 +128,8 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
             if event is not None:
                 os.write(terminal, event)
                 time.sleep(0.25)
+        if env and env.get("G5A_BROWSER_CAPTURE"):
+            wait_for_file(Path(env["G5A_BROWSER_CAPTURE"]))
         os.write(terminal, b"q")
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -161,3 +163,13 @@ def run_mouse_tui(url, actions, output_path="mouse-terminal.txt", env=None):
     text = ANSI.sub("", raw.decode("utf-8", errors="replace"))
     output_path.with_suffix(".stripped.txt").write_text(text)
     return text, bytes(raw)
+
+
+def wait_for_file(path, timeout_seconds=5):
+    """Wait for an asynchronous side effect before quitting the TUI."""
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if path.exists() and path.stat().st_size > 0:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"timed out waiting for {path}")

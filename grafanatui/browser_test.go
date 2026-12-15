@@ -2,8 +2,11 @@
 package grafanatui
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestBrowserCommandUsesPlatformLauncher(t *testing.T) {
@@ -34,6 +37,31 @@ func TestBrowserCommandUsesPlatformLauncher(t *testing.T) {
 				t.Fatalf("command = %q %q, want %q %q", name, args, test.wantName, test.wantArgs)
 			}
 		})
+	}
+}
+
+func TestOpenInBrowserDoesNotCancelLauncher(t *testing.T) {
+	dir := t.TempDir()
+	capture := filepath.Join(dir, "capture.txt")
+	launcher := filepath.Join(dir, "xdg-open")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > "+capture+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	if err := openInBrowser("https://grafana.example.com/d/overview?viewPanel=42"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		body, err := os.ReadFile(capture)
+		if err == nil && len(body) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("browser launcher was canceled before writing its capture")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
