@@ -10,12 +10,6 @@ import (
 	"github.com/gengwg/g5a/grafana"
 )
 
-const (
-	dashboardListHeaderRows   = 4 // list title and status rows, including bottom padding
-	dashboardListItemRows     = 3 // title, description, and spacing
-	dashboardListItemTextRows = 2 // title and description; spacing is not clickable
-)
-
 // dashboardsLoadedMsg is sent when dashboards have been fetched.
 type dashboardsLoadedMsg struct {
 	dashboards []grafana.DashboardSearchResult
@@ -48,9 +42,10 @@ func (d dashboardItem) FilterValue() string {
 
 // dashboardListView shows a filterable list of Grafana dashboards.
 type dashboardListView struct {
-	client *grafana.Client
-	list   list.Model
-	loaded bool
+	client   *grafana.Client
+	list     list.Model
+	delegate list.DefaultDelegate
+	loaded   bool
 }
 
 // newDashboardListView creates a dashboard list view.
@@ -62,9 +57,10 @@ func newDashboardListView(client *grafana.Client) *dashboardListView {
 	listModel.SetFilteringEnabled(true)
 
 	return &dashboardListView{
-		client: client,
-		list:   listModel,
-		loaded: false,
+		client:   client,
+		list:     listModel,
+		delegate: delegate,
+		loaded:   false,
 	}
 }
 
@@ -91,6 +87,9 @@ func (d *dashboardListView) Update(msg tea.Msg) (view, tea.Cmd) {
 }
 
 func (d *dashboardListView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
+	if d.list.SettingFilter() {
+		return d, nil
+	}
 	if msg.Button == tea.MouseButtonWheelUp {
 		d.list.CursorUp()
 		return d, nil
@@ -102,10 +101,6 @@ func (d *dashboardListView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return d, nil
 	}
-	if d.list.SettingFilter() {
-		return d, nil
-	}
-
 	index := d.dashboardIndexAt(msg.Y)
 	if index < 0 {
 		return d, nil
@@ -116,15 +111,16 @@ func (d *dashboardListView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
 }
 
 func (d *dashboardListView) dashboardIndexAt(y int) int {
-	row := y - chromeHeaderHeight - dashboardListHeaderRows
+	row := y - chromeHeaderHeight - d.listHeaderRows()
 	if row < 0 {
 		return -1
 	}
-	if row%dashboardListItemRows >= dashboardListItemTextRows {
+	rowHeight := d.delegate.Height() + d.delegate.Spacing()
+	if rowHeight <= 0 || row%rowHeight >= d.delegate.Height() {
 		return -1
 	}
 
-	index := row / dashboardListItemRows
+	index := row / rowHeight
 	items := d.list.VisibleItems()
 	start, end := d.list.Paginator.GetSliceBounds(len(items))
 	index += start
@@ -133,6 +129,10 @@ func (d *dashboardListView) dashboardIndexAt(y int) int {
 	}
 
 	return index
+}
+
+func (d *dashboardListView) listHeaderRows() int {
+	return 2 + d.list.Styles.TitleBar.GetPaddingBottom() + d.list.Styles.StatusBar.GetPaddingBottom()
 }
 
 // handleDashboardsLoaded populates the list with fetched dashboards.

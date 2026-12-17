@@ -10,6 +10,8 @@ import (
 	"github.com/gengwg/g5a/grafana"
 )
 
+const dashboardListHeaderRows = 4 // default list title and status rows
+
 func dashboardListMouseFixture(count int) *dashboardListView {
 	view := newDashboardListView(nil)
 	view.loaded = true
@@ -124,6 +126,38 @@ func TestDashboardListMouseIgnoresClicksWhileFiltering(t *testing.T) {
 	_, command := view.Update(dashboardListClick(0))
 	if command != nil {
 		t.Fatal("clicking a dashboard while editing the filter should not navigate")
+	}
+}
+
+func TestDashboardListMouseWheelIgnoredWhileFiltering(t *testing.T) {
+	t.Parallel()
+
+	view := dashboardListMouseFixture(3)
+	view.list.SetFilterText("Dashboard")
+	view.list.SetFilterState(list.Filtering)
+	_, command := view.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	if command != nil {
+		t.Fatal("wheel input while editing the filter should not run a command")
+	}
+	if view.list.Index() != 0 {
+		t.Fatalf("wheel input moved the cursor during filtering to %d", view.list.Index())
+	}
+}
+
+func TestDashboardListMouseUsesStyleDerivedHeader(t *testing.T) {
+	t.Parallel()
+
+	view := dashboardListMouseFixture(3)
+	view.list.Styles.TitleBar = view.list.Styles.TitleBar.PaddingBottom(2)
+	message := dashboardListClick(3)
+	message.Y++ // The title bar gained one bottom-padding row.
+	_, command := view.Update(message)
+	if command == nil {
+		t.Fatal("clicking the second item after the header grew should open it")
+	}
+	target := command().(pushViewMsg).v.(*dashboardView)
+	if target.uid != "dashboard-1" {
+		t.Fatalf("style-adjusted header opened %q, want dashboard-1", target.uid)
 	}
 }
 

@@ -70,6 +70,7 @@ def main():
             "from": "1700001000000", "to": "1700004600000",
             "expr": 'region_detail{region="alpha"}', "datasource": "prom1",
         }, target
+        assert "Dashboards > Service Overview" in text
         assert "Links: [Region: alpha]" in text
         assert "Bottom panel" in text
         print("dashboard-list click: OK")
