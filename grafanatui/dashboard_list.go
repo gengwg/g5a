@@ -93,12 +93,16 @@ func (d *dashboardListView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
 		return d, nil
 	}
 	if msg.Button == tea.MouseButtonWheelUp {
-		d.list.CursorUp()
-		return d, nil
+		var cmd tea.Cmd
+		d.list, cmd = d.list.Update(tea.KeyMsg{Type: tea.KeyUp, Runes: nil, Alt: false, Paste: false})
+
+		return d, cmd
 	}
 	if msg.Button == tea.MouseButtonWheelDown {
-		d.list.CursorDown()
-		return d, nil
+		var cmd tea.Cmd
+		d.list, cmd = d.list.Update(tea.KeyMsg{Type: tea.KeyDown, Runes: nil, Alt: false, Paste: false})
+
+		return d, cmd
 	}
 	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 		return d, nil
@@ -113,6 +117,8 @@ func (d *dashboardListView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
 }
 
 func (d *dashboardListView) dashboardIndexAt(y int) int {
+	// Filter editing is rejected before hit-testing. The default title and status
+	// each occupy one text line, with padding supplied by the list styles.
 	row := y - chromeHeaderHeight - d.listHeaderRows()
 	if row < 0 {
 		return -1
