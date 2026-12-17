@@ -39,6 +39,8 @@ def main():
             env["PATH"] = str(directory) + os.pathsep + env["PATH"]
             env["G5A_BROWSER_CAPTURE"] = str(browser_capture)
             actions = [
+                ("Regional request rate", b"\x1b"),
+                ("1 item", sgr_mouse(5, 6)),
                 ("Regional request rate", sgr_mouse(5, 10)),
                 (None, sgr_mouse(5, 10)),
                 ("Links: [Region: alpha]", sgr_mouse(5, 3)),
@@ -70,6 +72,7 @@ def main():
         }, target
         assert "Links: [Region: alpha]" in text
         assert "Bottom panel" in text
+        print("dashboard-list click: OK")
         print("SGR click-select and click-zoom: OK")
         print("source-panel browser opener: OK")
         print("variable, datasource, and absolute-time drill-down: OK")

@@ -10,6 +10,12 @@ import (
 	"github.com/gengwg/g5a/grafana"
 )
 
+const (
+	dashboardListHeaderRows   = 4 // list title and status rows, including bottom padding
+	dashboardListItemRows     = 3 // title, description, and spacing
+	dashboardListItemTextRows = 2 // title and description; spacing is not clickable
+)
+
 // dashboardsLoadedMsg is sent when dashboards have been fetched.
 type dashboardsLoadedMsg struct {
 	dashboards []grafana.DashboardSearchResult
@@ -74,12 +80,59 @@ func (d *dashboardListView) Update(msg tea.Msg) (view, tea.Cmd) {
 		return d.handleDashboardsLoaded(msg)
 	case tea.KeyMsg:
 		return d.handleKeyMsg(msg)
+	case tea.MouseMsg:
+		return d.handleMouseMsg(msg)
 	default:
 		var cmd tea.Cmd
 		d.list, cmd = d.list.Update(msg)
 
 		return d, cmd
 	}
+}
+
+func (d *dashboardListView) handleMouseMsg(msg tea.MouseMsg) (view, tea.Cmd) {
+	if msg.Button == tea.MouseButtonWheelUp {
+		d.list.CursorUp()
+		return d, nil
+	}
+	if msg.Button == tea.MouseButtonWheelDown {
+		d.list.CursorDown()
+		return d, nil
+	}
+	if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
+		return d, nil
+	}
+	if d.list.SettingFilter() {
+		return d, nil
+	}
+
+	index := d.dashboardIndexAt(msg.Y)
+	if index < 0 {
+		return d, nil
+	}
+	d.list.Select(index)
+
+	return d.selectDashboard()
+}
+
+func (d *dashboardListView) dashboardIndexAt(y int) int {
+	row := y - chromeHeaderHeight - dashboardListHeaderRows
+	if row < 0 {
+		return -1
+	}
+	if row%dashboardListItemRows >= dashboardListItemTextRows {
+		return -1
+	}
+
+	index := row / dashboardListItemRows
+	items := d.list.VisibleItems()
+	start, end := d.list.Paginator.GetSliceBounds(len(items))
+	index += start
+	if index >= end {
+		return -1
+	}
+
+	return index
 }
 
 // handleDashboardsLoaded populates the list with fetched dashboards.
