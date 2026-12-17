@@ -10,8 +10,6 @@ import (
 	"github.com/gengwg/g5a/grafana"
 )
 
-const dashboardListHeaderRows = 4 // default list title and status rows
-
 func dashboardListMouseFixture(count int) *dashboardListView {
 	view := newDashboardListView(nil)
 	view.loaded = true
@@ -26,9 +24,9 @@ func dashboardListMouseFixture(count int) *dashboardListView {
 	return view
 }
 
-func dashboardListClick(y int) tea.MouseMsg {
+func dashboardListClick(view *dashboardListView, y int) tea.MouseMsg {
 	return tea.MouseMsg{
-		X: 5, Y: chromeHeaderHeight + dashboardListHeaderRows + y,
+		X: 5, Y: chromeHeaderHeight + view.listHeaderRows() + y,
 		Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
 	}
 }
@@ -37,7 +35,7 @@ func TestDashboardListMouseOpensClickedDashboard(t *testing.T) {
 	t.Parallel()
 
 	view := dashboardListMouseFixture(3)
-	_, command := view.Update(dashboardListClick(3))
+	_, command := view.Update(dashboardListClick(view, 3))
 	if command == nil {
 		t.Fatal("clicking a dashboard row should open it")
 	}
@@ -51,7 +49,7 @@ func TestDashboardListMouseOpensClickedDashboard(t *testing.T) {
 	}
 
 	_, command = view.Update(tea.MouseMsg{
-		X: 5, Y: chromeHeaderHeight + dashboardListHeaderRows + 3,
+		X: 5, Y: chromeHeaderHeight + view.listHeaderRows() + 3,
 		Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft,
 	})
 	if command != nil {
@@ -66,7 +64,7 @@ func TestDashboardListMouseUsesCurrentPage(t *testing.T) {
 	for range 4 {
 		view.list.CursorDown()
 	}
-	_, command := view.Update(dashboardListClick(0))
+	_, command := view.Update(dashboardListClick(view, 0))
 	if command == nil {
 		t.Fatal("clicking the first row on the next page should open it")
 	}
@@ -82,7 +80,7 @@ func TestDashboardListMouseUsesFilteredItems(t *testing.T) {
 
 	view := dashboardListMouseFixture(4)
 	view.list.SetFilterText("Dashboard 2")
-	_, command := view.Update(dashboardListClick(0))
+	_, command := view.Update(dashboardListClick(view, 0))
 	if command == nil {
 		t.Fatal("clicking a filtered dashboard row should open it")
 	}
@@ -111,7 +109,7 @@ func TestDashboardListMouseIgnoresHeaderAndSpacing(t *testing.T) {
 
 	view := dashboardListMouseFixture(3)
 	for _, y := range []int{-1, 2, 99} {
-		_, command := view.Update(dashboardListClick(y))
+		_, command := view.Update(dashboardListClick(view, y))
 		if command != nil {
 			t.Fatalf("row %d should not open a dashboard", y)
 		}
@@ -123,7 +121,7 @@ func TestDashboardListMouseIgnoresClicksWhileFiltering(t *testing.T) {
 
 	view := dashboardListMouseFixture(3)
 	view.list.SetFilterState(list.Filtering)
-	_, command := view.Update(dashboardListClick(0))
+	_, command := view.Update(dashboardListClick(view, 0))
 	if command != nil {
 		t.Fatal("clicking a dashboard while editing the filter should not navigate")
 	}
@@ -149,7 +147,7 @@ func TestDashboardListMouseUsesStyleDerivedHeader(t *testing.T) {
 
 	view := dashboardListMouseFixture(3)
 	view.list.Styles.TitleBar = view.list.Styles.TitleBar.PaddingBottom(2)
-	message := dashboardListClick(3)
+	message := dashboardListClick(view, 3)
 	message.Y++ // The title bar gained one bottom-padding row.
 	_, command := view.Update(message)
 	if command == nil {
@@ -166,7 +164,7 @@ func TestDashboardListMouseIgnoresDrag(t *testing.T) {
 
 	view := dashboardListMouseFixture(3)
 	_, command := view.Update(tea.MouseMsg{
-		X: 5, Y: chromeHeaderHeight + dashboardListHeaderRows,
+		X: 5, Y: chromeHeaderHeight + view.listHeaderRows(),
 		Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft,
 	})
 	if command != nil {

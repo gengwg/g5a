@@ -41,7 +41,7 @@ def main():
             actions = [
                 ("Regional request rate", b"\x1b"),
                 ("1 item", sgr_mouse(5, 6)),
-                ("Regional request rate", sgr_mouse(5, 10)),
+                ("Dashboards > Service Overview", sgr_mouse(5, 10)),
                 (None, sgr_mouse(5, 10)),
                 ("Links: [Region: alpha]", sgr_mouse(5, 3)),
                 (None, sgr_mouse(8, 4)),

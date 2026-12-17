@@ -48,6 +48,8 @@ type dashboardListView struct {
 	loaded   bool
 }
 
+const listHeaderTextRows = 1 // title and status are each one text line
+
 // newDashboardListView creates a dashboard list view.
 func newDashboardListView(client *grafana.Client) *dashboardListView {
 	delegate := list.NewDefaultDelegate()
@@ -132,7 +134,7 @@ func (d *dashboardListView) dashboardIndexAt(y int) int {
 }
 
 func (d *dashboardListView) listHeaderRows() int {
-	return 2 + d.list.Styles.TitleBar.GetPaddingBottom() + d.list.Styles.StatusBar.GetPaddingBottom()
+	return 2*listHeaderTextRows + d.list.Styles.TitleBar.GetPaddingBottom() + d.list.Styles.StatusBar.GetPaddingBottom()
 }
 
 // handleDashboardsLoaded populates the list with fetched dashboards.
