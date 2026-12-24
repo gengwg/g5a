@@ -102,10 +102,12 @@ func (c *Client) QueryPanel(
 	fromMs, toMs := resolveTimeRange(timeRange)
 	intervalMs := computeIntervalMsBetween(fromMs, toMs, maxDataPoints)
 	genericTargets := make([]json.RawMessage, 0, len(panel.Targets))
+	tableTargets := make(map[string]string)
 
 	for _, target := range panel.Targets {
 		var metadata struct {
-			Hide bool `json:"hide"`
+			Hide   bool   `json:"hide"`
+			Format string `json:"format"`
 		}
 		_ = json.Unmarshal(target.Raw(), &metadata)
 		if metadata.Hide {
@@ -160,6 +162,10 @@ func (c *Client) QueryPanel(
 			return nil, fmt.Errorf("building target %q: %w", target.RefID, err)
 		}
 		genericTargets = append(genericTargets, query)
+		// Other panels name their series by the labels on each field.
+		if panel.Type == "table" && metadata.Format == "table" {
+			tableTargets[target.RefID] = resolvedDatasource.UID
+		}
 	}
 
 	if len(genericTargets) > 0 {
@@ -167,6 +173,7 @@ func (c *Client) QueryPanel(
 		if err != nil {
 			return nil, fmt.Errorf("querying datasource: %w", err)
 		}
+		tableFormatFrames(queryResult, tableTargets)
 		maps.Copy(result.Results, queryResult.Results)
 	}
 

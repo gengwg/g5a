@@ -64,6 +64,8 @@ First-class support for the current dashboard viewer:
 | `alertlist` | Unified and legacy read APIs, Grafana and supported datasource-managed rules, list/stat views, custom label grouping, filters, sorting, max items, and instance labels |
 | `geomap` | Latitude/longitude and geohash points on an ASCII coordinate grid, aliases, names/labels, values, threshold colors, and exact point rows |
 
+In a `table` panel, Prometheus queries with the Table format become rows before transformations run, as in Grafana: `Time`, one column per label, and `Value`, or `Value #A` when several queries return tables. Other panel types keep labels on each series. A panel narrower than its columns cuts off the last ones, so exclude unneeded labels with `organize`.
+
 Existing best-effort renderers also cover `gauge`, `bargauge`, `barchart`, `heatmap`, `histogram`, `piechart`, `state-timeline`, `status-history`, `candlestick`, `trend`, and `logs`. Their Grafana option coverage is more limited.
 
 Text panels remain visible in navigation. Alert-list acknowledgement and other alerting writes are intentionally unsupported.

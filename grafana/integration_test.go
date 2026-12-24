@@ -321,6 +321,10 @@ func createTestDashboard(t *testing.T, baseURL, datasourceUID string) {
 						"name": "cluster", "type": "custom", "query": "alpha,beta,gamma", "multi": true, "includeAll": true,
 						"current": map[string]any{"text": "All", "value": "$__all"},
 					},
+					{
+						"name": "target", "type": "custom", "query": "prometheus,10.0.0.1:9100", "multi": true,
+						"current": map[string]any{"value": []string{"prometheus", "10.0.0.1:9100"}},
+					},
 				},
 			},
 			"panels": []map[string]any{
@@ -416,6 +420,15 @@ func createTestDashboard(t *testing.T, baseURL, datasourceUID string) {
 					},
 					"gridPos": map[string]int{"h": 4, "w": 24, "x": 0, "y": 12},
 				},
+				{
+					"id": 5, "type": "table", "title": "Requests $target", "datasource": dsRef,
+					"targets": []map[string]any{{
+						"refId": "A", "datasource": dsRef,
+						"expr":    `topk(4, prometheus_http_requests_total{job=~"$target"})`,
+						"instant": true, "range": false, "format": "table",
+					}},
+					"gridPos": map[string]int{"h": 8, "w": 24, "x": 0, "y": 16},
+				},
 			},
 		},
 		"overwrite": true,
@@ -480,7 +493,7 @@ func TestIntegration(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, "Integration Test Dashboard", dashboard.Title)
-		assert.Len(t, dashboard.Panels, 4)
+		assert.Len(t, dashboard.Panels, 5)
 	})
 
 	t.Run("QueryPanel", func(t *testing.T) {
@@ -575,7 +588,7 @@ func TestIntegration(t *testing.T) {
 			options,
 			selections,
 		)
-		require.Len(t, instances, 6)
+		require.Len(t, instances, 7)
 
 		for _, instance := range instances {
 			result, queryErr := client.QueryPanel(
@@ -610,6 +623,15 @@ func TestIntegration(t *testing.T) {
 				assert.Contains(t, output, "build_info")
 				assert.Contains(t, output, "up")
 				assert.Contains(t, output, "UP")
+			case instance.Panel.ID == 5:
+				assert.Equal(t, "Requests prometheus + 10.0.0.1:9100", instance.Panel.Title)
+				require.Len(t, result.Results["A"].Frames, 1)
+				assert.Equal(t,
+					[]string{"Time", "__name__", "code", "handler", "instance", "job", "Value"},
+					fieldNames(result.Results["A"].Frames[0]),
+				)
+				assert.Contains(t, output, "handler")
+				assert.Contains(t, output, "200")
 			}
 		}
 	})
