@@ -1049,11 +1049,13 @@ func TestResolveVariableOptions_RetryAlsoRefetchesDependents(t *testing.T) {
 	require.NoError(t, err)
 
 	variable := func(name, query, saved string) grafana.TemplateVariable {
+		value := json.RawMessage(strconv.Quote(saved))
+
 		return grafana.TemplateVariable{
 			Name: name, Type: "query", Refresh: 1,
 			Datasource: &grafana.DatasourceRef{UID: "prom", Type: "prometheus"},
 			Query:      json.RawMessage(strconv.Quote(query)),
-			Current:    grafana.TemplateVariableCurrent{Text: json.RawMessage(strconv.Quote(saved)), Value: json.RawMessage(strconv.Quote(saved))},
+			Current:    grafana.TemplateVariableCurrent{Text: value, Value: value},
 		}
 	}
 	// cluster failed before, so its options are missing; node still has those of the old cluster.

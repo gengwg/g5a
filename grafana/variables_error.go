@@ -21,9 +21,14 @@ func (e VariablesError) Error() string {
 	return strings.Join(messages, "; ")
 }
 
-// Unwrap returns the error of each variable.
+// Unwrap returns the error of each variable, in the order of [VariablesError.Names].
 func (e VariablesError) Unwrap() []error {
-	return slices.Collect(maps.Values(e))
+	errs := make([]error, 0, len(e))
+	for _, name := range e.Names() {
+		errs = append(errs, e[name])
+	}
+
+	return errs
 }
 
 // Names returns the failed variables in alphabetical order.
