@@ -17,13 +17,15 @@ Unsupported transformations and panel types are shown explicitly rather than sil
 
 Prometheus is covered by unit and real Grafana integration tests. Other backend datasources are forwarded with their raw datasource-specific target fields preserved, but do not yet have dedicated integration coverage.
 
+A panel that references a missing datasource shows Grafana's error; it never queries another one. Only references that name no datasource, such as `default` with a type or the `${DS_PROMETHEUS}` placeholder of an exported dashboard, use the default datasource of their type, or else the first one.
+
 Legacy timeseries targets without explicit `instant` or `range` fields default to range queries. Explicit `instant`, `range`, `format`, `intervalMs`, and `maxDataPoints` values are preserved. Calculated intervals honor target min steps, and `$__rate_interval` uses the target min step when set, otherwise the datasource scrape interval. Relative Grafana time expressions and `/s` through `/y` rounding are supported; unsupported expressions produce a visible error instead of silently using the current time.
 
 ## Variables
 
 | Feature | Status |
 |---------|--------|
-| Datasource variables | Supported, including type/regex filtering |
+| Datasource variables | Supported, including type/regex filtering and a saved `default` selection |
 | Custom and constant variables | Supported |
 | Prometheus `label_values` | Supported |
 | `query_result` and raw instant queries | Supported |
@@ -31,10 +33,12 @@ Legacy timeseries targets without explicit `instant` or `range` fields default t
 | Dependent variables | Resolved in dashboard order; selection edits refresh direct and transitive query/datasource dependencies |
 | Regex extraction | Supported, including escaped interpolation, datasource-variable filters, filtering without a capture group, and the first capture group |
 | Multi-value and All | Supported, including repeat expansion |
-| Raw, pipe, regex, CSV, JSON, query-param formatting | Supported |
+| Raw, pipe, regex, glob, text, CSV, JSON, query-param formatting | Supported |
 | Saved multi-value selections | Supported |
 | Dashboard schema v2 | GridLayout and RowsLayout supported; datasource, query, custom, constant, textbox, interval, and switch variables |
 | Interval Auto | Supported with `auto_min` and `auto_count`, including dependent variables and legacy Auto selections |
+
+Without an explicit format, Prometheus and Loki expressions and variable queries receive multi-value selections as an alternation escaped for a quoted string, panel titles show `a + b` or `All`, text panels show `a, b`, and legends and transformation options use Grafana's glob form (`a` or `{a,b}`). Other datasources' query fields receive a plain regex alternation; their own quoting rules are not implemented.
 
 Query and datasource regexes interpolate with Grafana's regex formatter: single values are escaped, multi-value selections become escaped alternations, and explicit formats such as `:raw` are preserved. Patterns without a capture group keep the whole value; a first capture group extracts that group. Regex-only dependencies refresh on selection edits.
 
@@ -59,6 +63,8 @@ First-class support for the current dashboard viewer:
 | `timeseries` / legacy `graph` | Braille lines, duplicate-name handling, units, Last/Max and other basic legend calculations |
 | `alertlist` | Unified and legacy read APIs, Grafana and supported datasource-managed rules, list/stat views, custom label grouping, filters, sorting, max items, and instance labels |
 | `geomap` | Latitude/longitude and geohash points on an ASCII coordinate grid, aliases, names/labels, values, threshold colors, and exact point rows |
+
+In a `table` panel, Prometheus queries with the Table format become rows before transformations run, as in Grafana: `Time`, one column per label, and `Value`, or `Value #A` when several queries return tables. Other panel types keep labels on each series. A panel narrower than its columns cuts off the last ones, so exclude unneeded labels with `organize`.
 
 Existing best-effort renderers also cover `gauge`, `bargauge`, `barchart`, `heatmap`, `histogram`, `piechart`, `state-timeline`, `status-history`, `candlestick`, `trend`, and `logs`. Their Grafana option coverage is more limited.
 
@@ -102,7 +108,8 @@ Grafana's complete field-override matcher set, color schemes, and every visualiz
 - Dashboard refresh interval, or 30 seconds when unspecified; string durations, including Grafana's `d` and `w` units, and `refresh: false` are accepted.
 - Explicit CLI interval overrides and `--refresh=0` to disable polling.
 - Zoomed panels use the dashboard interval; hidden dashboard grids do not issue queries.
-- Bounded panel-query concurrency and cancellation on new refreshes.
+- Bounded panel-query concurrency: four at a time, not counting queries that have run for more than five seconds. An automatic refresh skips panels whose query is still running; a manual refresh and variable or time changes cancel and restart them.
 - Stale responses cannot overwrite newer variable/time selections.
 - One failed panel does not clear other panels.
+- A query variable that cannot be resolved keeps its saved selection. Panels that use it show the reason, the breadcrumb names the variable, and `r` tries it again. Other panels are not affected.
 - Unsupported features are shown as warnings or placeholders, never silently treated as healthy values.

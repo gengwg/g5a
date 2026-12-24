@@ -52,6 +52,60 @@ func TestBarChartRendererQuotedAndDuplicateLabels(t *testing.T) {
 	}
 }
 
+func TestBarChartRendererLeavesGapForNull(t *testing.T) {
+	t.Parallel()
+
+	nullSeries := vendorBarFrame("beta", 0)
+	nullSeries.Data.Values[1] = json.RawMessage(`[null]`)
+	tests := []struct {
+		name   string
+		frames []grafana.DataFrame
+	}{
+		{name: "category column", frames: []grafana.DataFrame{categoryBarFrame(`[11,null,40]`)}},
+		{name: "labelled series", frames: []grafana.DataFrame{
+			vendorBarFrame("alpha", 11), nullSeries, vendorBarFrame("gamma", 40),
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			result := &grafana.QueryResult{Results: map[string]grafana.QueryResultData{"A": {Frames: test.frames}}}
+			output := grafanatui.RendererForPanel("barchart").Render(result, grafana.Panel{}, 60, 12, nil)
+			for _, expected := range []string{"alpha", "beta", "gamma", "40", "█"} {
+				if !strings.Contains(output, expected) {
+					t.Errorf("barchart does not contain %q:\n%s", expected, output)
+				}
+			}
+			if strings.Contains(output, "NaN") {
+				t.Errorf("null reached the axis:\n%s", output)
+			}
+		})
+	}
+}
+
+func TestBarChartRendererAllNull(t *testing.T) {
+	t.Parallel()
+
+	result := &grafana.QueryResult{Results: map[string]grafana.QueryResultData{
+		"A": {Frames: []grafana.DataFrame{categoryBarFrame(`[null,null,null]`)}},
+	}}
+	output := grafanatui.RendererForPanel("barchart").Render(result, grafana.Panel{}, 60, 12, nil)
+	if !strings.Contains(output, "alpha") || strings.Contains(output, "█") {
+		t.Errorf("all-null barchart should show categories without bars:\n%s", output)
+	}
+}
+
+func categoryBarFrame(values string) grafana.DataFrame {
+	return grafana.DataFrame{
+		Schema: grafana.DataFrameSchema{RefID: "A", Fields: []grafana.DataFrameField{
+			{Name: "site", Type: "string"}, {Name: "Value", Type: "number"},
+		}},
+		Data: grafana.DataFrameData{Values: []json.RawMessage{
+			json.RawMessage(`["alpha","beta","gamma"]`), json.RawMessage(values),
+		}},
+	}
+}
+
 func vendorBarFrame(vendor string, value float64) grafana.DataFrame {
 	return grafana.DataFrame{
 		Schema: grafana.DataFrameSchema{

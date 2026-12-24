@@ -9,24 +9,36 @@ import (
 // grafanaAllToken is Grafana's special value indicating "All" selected.
 const grafanaAllToken = "$__all"
 
+// Formats for a reference that names none. As in Grafana, they depend on where
+// the text is used; an empty format is a regex alternation without quoting.
+const (
+	formatExpression = "expression" // inside a quoted PromQL or LogQL string
+	formatFirst      = "first"      // datasource references: only the first value
+	formatGlob       = "glob"       // Grafana's general default: a or {a,b}
+	formatHTML       = "html"       // text panel content: a, b
+	formatText       = "text"       // titles: a + b, or All
+)
+
 // variablePattern matches $var, ${var}, and ${var:format} patterns.
 var variablePattern = regexp.MustCompile(`\$\{(\w+)(?::([^}]*))?\}|\$(\w+)`)
 
 // ResolveVariables replaces variable references using their current values.
 // Overrides take precedence. Prometheus-style multi-value selections are
-// regex-escaped and pipe-separated unless a format modifier says otherwise.
+// pipe-separated and regex-escaped for use inside a quoted string, unless a
+// format modifier says otherwise.
 func ResolveVariables(
 	expr string,
 	variables []TemplateVariable,
 	overrides map[string]string,
 ) string {
-	return resolveVariables(expr, variables, overrides, 0)
+	return resolveVariables(expr, variables, overrides, formatExpression, 0)
 }
 
 func resolveVariables(
 	expr string,
 	variables []TemplateVariable,
 	overrides map[string]string,
+	defaultFormat string,
 	depth int,
 ) string {
 	variableMap := make(map[string]TemplateVariable, len(variables))
@@ -39,6 +51,9 @@ func resolveVariables(
 		variable, ok := variableMap[name]
 		if !ok {
 			return match
+		}
+		if format == "" {
+			format = defaultFormat
 		}
 
 		override := ""
@@ -62,7 +77,6 @@ func variableReference(match string) (name, format string) {
 	return submatches[3], ""
 }
 
-//nolint:cyclop // Grafana has several documented variable output formats
 func formatVariableValue(
 	variable TemplateVariable,
 	override string,
@@ -72,20 +86,29 @@ func formatVariableValue(
 	depth int,
 ) string {
 	values, customAll := variableValues(variable, override)
+	allSelected := customAll || (len(values) == 1 && values[0] == grafanaAllToken)
+	if allSelected && format == formatText {
+		return "All"
+	}
 	if customAll {
 		if depth >= 3 {
 			return variable.AllValue
 		}
 
-		return resolveVariables(variable.AllValue, variables, overrides, depth+1)
+		return resolveVariables(variable.AllValue, variables, overrides, format, depth+1)
 	}
-	if len(values) == 1 && values[0] == grafanaAllToken {
+	if allSelected {
 		values = realVariableOptions(variable)
 	}
 	if len(values) == 0 {
 		return ""
 	}
 
+	return formatValues(variable, values, format)
+}
+
+//nolint:cyclop // Grafana has several documented variable output formats
+func formatValues(variable TemplateVariable, values []string, format string) string {
 	switch format {
 	case "raw":
 		return strings.Join(values, ",")
@@ -107,11 +130,26 @@ func formatVariableValue(
 		return strings.Join(parts, "&")
 	case valueConditionRegex:
 		return regexValues(values)
-	default:
-		if len(values) > 1 || variable.Multi || variable.IncludeAll {
-			return regexValues(values)
+	case formatFirst:
+		return values[0]
+	case formatText:
+		return strings.Join(values, " + ")
+	case formatHTML:
+		return strings.Join(values, ", ")
+	case formatGlob:
+		if len(values) > 1 {
+			return "{" + strings.Join(values, ",") + "}"
 		}
 		return values[0]
+	default:
+		if len(values) == 1 && !variable.Multi && !variable.IncludeAll {
+			return values[0]
+		}
+		if format == formatExpression {
+			// The quoted string consumes one level of backslashes.
+			return strings.ReplaceAll(regexValues(values), `\`, `\\`)
+		}
+		return regexValues(values)
 	}
 }
 

@@ -70,17 +70,30 @@ type (
 	popAndSetVariablesMsg struct{ values map[string]string }
 	setVariablesMsg       struct{ values map[string]string }
 	variablesResolvedMsg  struct {
+		requestedBy
+
 		options    map[string][]string
 		defaults   map[string]string
+		failed     grafana.VariablesError
 		generation int
 	}
 	variablesResolveErrorMsg struct {
+		requestedBy
+
 		err        error
 		generation int
 	}
 	errMsg         struct{ err error }
 	jumpToPanelMsg struct{ index int }
 )
+
+// requestedBy marks the answer to a view's request. Generations only order the
+// requests of one view, so an answer must also name the view.
+type requestedBy struct{ view view }
+
+func (r requestedBy) requester() view { return r.view }
+
+type viewResult interface{ requester() view }
 
 // NewApp creates a new App and pushes the dashboard list as the
 // initial view.
@@ -161,12 +174,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.handleDashboardRefresh(msg)
 	case dashboardLoadedMsg:
 		return a.handleDashboardLoadedMsg(msg)
-	case panelDataMsg, panelErrorMsg:
-		return a.handlePanelResult(msg)
-	case variablesResolvedMsg, variablesResolveErrorMsg:
-		return a.handleVariablesResolution(msg)
-	case dashboardPanelDataMsg, dashboardPanelErrorMsg:
-		return a.handleDashboardPanelResult(msg)
+	case viewResult:
+		return a.deliverResult(msg)
 	case tea.KeyMsg:
 		return a.handleKeyMsg(msg)
 	case tea.MouseMsg:
@@ -193,41 +202,36 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 }
 
+// handleDashboardRefresh passes a refresh tick on to what is visible. The timer
+// of a closed dashboard, or one that has been replaced, ends here.
 func (a *App) handleDashboardRefresh(msg dashboardRefreshMsg) (tea.Model, tea.Cmd) {
-	targetDashboard, targetPanel := a.refreshTarget()
-	commands := make([]tea.Cmd, 0)
-	for index, current := range a.views {
-		dashboard, ok := current.(*dashboardView)
-		if !ok || msg.generation != dashboard.generation {
-			continue
-		}
-
-		var command tea.Cmd
-		switch {
-		case targetPanel != nil && targetPanel.uid == dashboard.uid:
-			command = tea.Batch(targetPanel.autoRefresh(), dashboard.scheduleRefresh())
-		case dashboard == targetDashboard:
-			var updated view
-			updated, command = dashboard.Update(msg)
-			a.views[index] = updated
-		default:
-			command = dashboard.scheduleRefresh()
-		}
-		if command != nil {
-			commands = append(commands, command)
-		}
+	dashboard := msg.view
+	if msg.timer != dashboard.timer || !a.isOpen(dashboard) {
+		return a, nil
 	}
 
-	return a, tea.Batch(commands...)
+	visible, panel := a.refreshTarget()
+	switch {
+	case dashboard != visible:
+		return a, dashboard.scheduleRefresh()
+	case panel != nil:
+		return a, tea.Batch(panel.autoRefresh(), dashboard.scheduleRefresh())
+	default:
+		_, command := dashboard.Update(msg)
+
+		return a, command
+	}
 }
 
+// refreshTarget returns the visible dashboard, or the visible panel with the
+// dashboard it was opened from.
 func (a *App) refreshTarget() (*dashboardView, *panelView) {
 	for index := range slices.Backward(a.views) {
 		switch current := a.views[index].(type) {
 		case *dashboardView:
 			return current, nil
 		case *panelView:
-			for _, candidate := range a.views {
+			for _, candidate := range slices.Backward(a.views[:index]) {
 				if dashboard, ok := candidate.(*dashboardView); ok && dashboard.uid == current.uid {
 					return dashboard, current
 				}
@@ -243,50 +247,28 @@ func (a *App) refreshTarget() (*dashboardView, *panelView) {
 	return nil, nil
 }
 
-func (a *App) handlePanelResult(msg tea.Msg) (tea.Model, tea.Cmd) {
-	_, panel := a.refreshTarget()
-	if panel == nil {
+// deliverResult hands a result to the view that asked for it, even when a
+// drill-down covers it. A lost result would leave the view waiting, and
+// automatic refreshes skip what is still loading.
+func (a *App) deliverResult(msg viewResult) (tea.Model, tea.Cmd) {
+	if !a.isOpen(msg.requester()) {
 		return a, nil
 	}
-	_, command := panel.Update(msg)
+	_, command := msg.requester().Update(msg)
 
 	return a, command
 }
 
-func (a *App) handleVariablesResolution(msg tea.Msg) (tea.Model, tea.Cmd) {
-	dashboard, panel := a.refreshTarget()
-	if panel != nil {
-		_, command := panel.Update(msg)
-
-		return a, command
-	}
-	if dashboard != nil {
-		_, command := dashboard.Update(msg)
-
-		return a, command
-	}
-
-	return a, nil
-}
-
-func (a *App) handleDashboardPanelResult(msg tea.Msg) (tea.Model, tea.Cmd) {
-	dashboard, _ := a.refreshTarget()
-	if dashboard == nil {
-		return a, nil
-	}
-	_, command := dashboard.Update(msg)
-
-	return a, command
-}
+func (a *App) isOpen(v view) bool { return slices.Contains(a.views, v) }
 
 func (a *App) handleDashboardLoadedMsg(msg dashboardLoadedMsg) (tea.Model, tea.Cmd) {
-	panel, ok := a.views[len(a.views)-1].(*panelView)
-	if !ok {
-		return a.delegateToActiveView(msg)
+	model, command := a.deliverResult(msg)
+	panel, ok := msg.view.(*panelView)
+	if !ok || !a.isOpen(panel) {
+		return model, command
 	}
 
-	model, command := a.delegateToActiveView(msg)
-	// Only a direct panel link has an unloaded grid without an existing tick chain.
+	// Only a direct panel link has an unloaded grid, which starts no timer itself.
 	for _, current := range a.views {
 		dashboard, isDashboard := current.(*dashboardView)
 		if !isDashboard || dashboard.uid != panel.uid || dashboard.dashboard != nil {
@@ -400,6 +382,7 @@ func (a *App) handlePopView() (tea.Model, tea.Cmd) {
 
 	popped := a.views[len(a.views)-1]
 	a.views = a.views[:len(a.views)-1]
+	cancelQueries(popped)
 
 	top := a.views[len(a.views)-1]
 	switch current := top.(type) {
@@ -409,8 +392,8 @@ func (a *App) handlePopView() (tea.Model, tea.Cmd) {
 		}
 	case *dashboardView:
 		if current.dashboard == nil {
-			// Invalidate the direct panel's scheduler before loading the grid.
-			current.generation++
+			// Stop the direct panel's refresh timer before loading the grid.
+			current.invalidatePanelQueries()
 			return a, current.Init()
 		}
 		// A zoomed panel shares its dashboard's time range, so a range picked
@@ -421,6 +404,17 @@ func (a *App) handlePopView() (tea.Model, tea.Cmd) {
 	}
 
 	return a, nil
+}
+
+// cancelQueries stops the queries of a closed view. A view cannot do this when
+// Esc is typed, because an earlier key may have covered it and it stays open.
+func cancelQueries(closed view) {
+	switch closed := closed.(type) {
+	case *dashboardView:
+		closed.invalidatePanelQueries()
+	case *panelView:
+		closed.invalidatePanelQuery()
+	}
 }
 
 // delegateToActiveView forwards a message to the top view on the

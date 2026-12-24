@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,6 +130,197 @@ func TestQueryPanel_VariableResolution(t *testing.T) {
 	want := `up{instance="localhost:9090"}`
 	if target["expr"] != want {
 		t.Errorf("query = %q, want %q", target["expr"], want)
+	}
+}
+
+func TestQueryPanel_MultiValueFormatFollowsField(t *testing.T) {
+	t.Parallel()
+
+	var request struct {
+		Queries []json.RawMessage `json:"queries"`
+	}
+	server := newDSQueryServer(t, &request)
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	panel := grafana.Panel{
+		ID: 1, Type: "timeseries",
+		Datasource: &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"},
+		Targets: []grafana.Target{mustUnmarshalTarget(t,
+			`{"refId":"A","expr":"up{instance=~\"$instance\"}","legendFormat":"CPU $instance"}`)},
+	}
+	variables := []grafana.TemplateVariable{{Name: "instance", Multi: true, IncludeAll: true}}
+	tests := []struct {
+		selected   string
+		wantExpr   string
+		wantLegend string
+	}{
+		{
+			selected: "10.0.0.1:9100",
+			wantExpr: `up{instance=~"10\\.0\\.0\\.1:9100"}`, wantLegend: "CPU 10.0.0.1:9100",
+		},
+		{
+			selected:   "10.0.0.1:9100,10.0.0.2:9100",
+			wantExpr:   `up{instance=~"(10\\.0\\.0\\.1:9100|10\\.0\\.0\\.2:9100)"}`,
+			wantLegend: "CPU {10.0.0.1:9100,10.0.0.2:9100}",
+		},
+	}
+	for _, test := range tests {
+		_, err = client.QueryPanel(
+			t.Context(), panel, grafana.TimeRange{From: "now-1h", To: "now"}, 100,
+			variables, map[string]string{"instance": test.selected}, nil,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var target map[string]any
+		if err := json.Unmarshal(request.Queries[0], &target); err != nil {
+			t.Fatal(err)
+		}
+		if target["expr"] != test.wantExpr {
+			t.Errorf("expr = %v, want %s", target["expr"], test.wantExpr)
+		}
+		if target["legendFormat"] != test.wantLegend {
+			t.Errorf("legendFormat = %v, want %s", target["legendFormat"], test.wantLegend)
+		}
+	}
+}
+
+func TestQueryPanel_DatasourceReference(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		uid  string
+		want string
+	}{
+		{name: "several selected datasources use the first", uid: "${datasource}", want: "prom2"},
+		{name: "a deleted datasource is left for Grafana to reject", uid: "deleted", want: "deleted"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var request struct {
+				Queries []struct {
+					Datasource grafana.DatasourceRef `json:"datasource"`
+				} `json:"queries"`
+			}
+			server := newDSQueryServer(t, &request)
+			defer server.Close()
+			client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			panel := grafana.Panel{
+				ID: 1, Type: "stat",
+				Datasource: &grafana.DatasourceRef{UID: test.uid, Type: "prometheus"},
+				Targets:    []grafana.Target{mustUnmarshalTarget(t, `{"refId":"A","expr":"up"}`)},
+			}
+			_, err = client.QueryPanel(
+				t.Context(), panel, grafana.TimeRange{From: "now-1h", To: "now"}, 100,
+				[]grafana.TemplateVariable{{Name: "datasource", Type: "datasource", Multi: true}},
+				map[string]string{"datasource": "prom2,prom1"}, nil,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := request.Queries[0].Datasource.UID; got != test.want {
+				t.Errorf("queried datasource %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// A comma separates the values of a variable, never the parts of a name.
+func TestDatasourceNameWithCommaIsNotCut(t *testing.T) {
+	t.Parallel()
+
+	var queried []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/datasources" {
+			_, _ = w.Write([]byte(`[
+				{"uid":"main","name":"Prometheus","type":"prometheus"},
+				{"uid":"eu","name":"Prometheus, EU","type":"prometheus"}
+			]`))
+			return
+		}
+		if uid, ok := strings.CutPrefix(r.URL.Path, "/api/datasources/proxy/uid/"); ok {
+			queried = append(queried, strings.Split(uid, "/")[0])
+			_, _ = w.Write([]byte(`{"status":"success","data":["n1"]}`))
+			return
+		}
+		var request struct {
+			Queries []struct {
+				Datasource grafana.DatasourceRef `json:"datasource"`
+			} `json:"queries"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		queried = append(queried, request.Queries[0].Datasource.UID)
+		_, _ = w.Write([]byte(`{"results":{}}`))
+	}))
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	named := &grafana.DatasourceRef{UID: "Prometheus, EU"}
+	timeRange := grafana.TimeRange{From: "now-1h", To: "now"}
+	_, err = client.QueryPanel(t.Context(), grafana.Panel{
+		ID: 1, Type: "stat", Datasource: named,
+		Targets: []grafana.Target{mustUnmarshalTarget(t, `{"refId":"A","expr":"up"}`)},
+	}, timeRange, 100, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = client.ResolveVariableOptionsWithTimeRange(t.Context(), []grafana.TemplateVariable{{
+		Name: "node", Type: "query", Datasource: named, Definition: "label_values(up, instance)",
+	}}, timeRange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"eu", "eu"}; !slices.Equal(queried, want) {
+		t.Errorf("queried datasources %v, want %v", queried, want)
+	}
+}
+
+func TestQueryPanel_TransformationComparesPlainValue(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":{"A":{"frames":[{
+			"schema":{"refId":"A","fields":[{"name":"instance","type":"string"},{"name":"Value","type":"number"}]},
+			"data":{"values":[["10.0.0.1:9100","10.0.0.2:9100"],[1,2]]}
+		}]}}}`))
+	}))
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	panel := grafana.Panel{
+		ID: 1, Type: "table",
+		Datasource: &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"},
+		Targets:    []grafana.Target{mustUnmarshalTarget(t, `{"refId":"A","expr":"up"}`)},
+		Transformations: []grafana.Transformation{{ID: "filterByValue", Options: json.RawMessage(
+			`{"type":"include","match":"any","filters":[{"fieldName":"instance",` +
+				`"config":{"id":"equal","options":{"value":"$instance"}}}]}`,
+		)}},
+	}
+	result, err := client.QueryPanel(
+		t.Context(), panel, grafana.TimeRange{From: "now-1h", To: "now"}, 100,
+		[]grafana.TemplateVariable{{Name: "instance", Multi: true}},
+		map[string]string{"instance": "10.0.0.2:9100"}, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(result.Results["A"].Frames[0].Data.Values[1]); got != "[2]" {
+		t.Errorf("filtered values = %s, want [2]", got)
 	}
 }
 

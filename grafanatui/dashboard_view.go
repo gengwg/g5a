@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -15,22 +16,33 @@ import (
 	"github.com/gengwg/g5a/grafana"
 )
 
-const dashboardQueryConcurrency = 4
+const (
+	dashboardQueryConcurrency = 4
+	panelQueryTimeout         = 60 * time.Second
+	// A query keeps its slot this long, so that a datasource which does not
+	// answer cannot hold up the other panels.
+	panelSlotTimeout = 5 * time.Second
+)
 
 type dashboardPanelDataMsg struct {
+	requestedBy
+
 	key        string
 	generation int
 	result     *grafana.QueryResult
 }
 
 type dashboardPanelErrorMsg struct {
+	requestedBy
+
 	key        string
 	generation int
 	err        error
 }
 
 type dashboardRefreshMsg struct {
-	generation int
+	view  *dashboardView
+	timer int
 }
 
 type panelBodyCache struct {
@@ -41,6 +53,8 @@ type panelBodyCache struct {
 }
 
 type dashboardLoadErrorMsg struct {
+	requestedBy
+
 	err error
 }
 
@@ -59,6 +73,7 @@ type dashboardView struct {
 	variableValues    map[string]string
 	initialVariables  map[string]string
 	variableOptions   map[string][]string
+	variableErrors    grafana.VariablesError
 	timeRange         grafana.TimeRange
 	preserveTimeRange bool
 	refresh           time.Duration
@@ -72,6 +87,8 @@ type dashboardView struct {
 
 	generation         int
 	variableGeneration int
+	timer              int             // the current refresh timer; ticks of earlier ones are ignored
+	queries            context.Context //nolint:containedctx // automatic refreshes join the running generation
 	cancel             context.CancelFunc
 	semaphore          chan struct{}
 }
@@ -85,6 +102,7 @@ func newDashboardView(client *grafana.Client, uid string) *dashboardView {
 		errors:    make(map[string]error),
 		loading:   make(map[string]bool),
 		bodyCache: make(map[string]panelBodyCache),
+		queries:   context.Background(),
 		timeRange: grafana.TimeRange{From: defaultTimeFrom, To: timeNow, Timezone: "", WeekStart: "", NowDelay: ""},
 		semaphore: make(chan struct{}, dashboardQueryConcurrency),
 	}
@@ -113,10 +131,10 @@ func (d *dashboardView) Update(msg tea.Msg) (view, tea.Cmd) {
 		d.err = msg.err
 		return d, nil
 	case dashboardRefreshMsg:
-		if msg.generation != d.generation {
+		if msg.timer != d.timer {
 			return d, nil
 		}
-		return d, d.refreshAndSchedule()
+		return d, tea.Batch(d.fetchIdlePanels(), d.scheduleRefresh())
 	case setVariablesMsg:
 		return d, d.changeVariables(msg.values)
 	case setTimeRangeMsg:
@@ -210,7 +228,9 @@ func (d *dashboardView) handleVariablesResolved(
 	if msg.generation != d.variableGeneration {
 		return d, nil
 	}
+	restoreOptions(msg.options, d.variableOptions, msg.failed)
 	d.variableOptions = msg.options
+	d.variableErrors = msg.failed
 	d.variableValues = msg.defaults
 	d.initialVariables = nil
 	d.err = nil
@@ -254,12 +274,9 @@ func (d *dashboardView) handlePanelError(msg dashboardPanelErrorMsg) {
 func (d *dashboardView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 	switch msg.String() {
 	case keyEsc:
-		if d.cancel != nil {
-			d.cancel()
-		}
 		return d, func() tea.Msg { return popViewMsg{} }
 	case "r":
-		return d, d.refreshAndSchedule()
+		return d, d.manualRefresh()
 	case "t":
 		return d, func() tea.Msg {
 			return pushViewMsg{v: newTimeRangePickerView(d.timeRange)}
@@ -296,10 +313,10 @@ func (d *dashboardView) fetchDashboard() tea.Cmd {
 	return func() tea.Msg {
 		dashboard, err := client.GetDashboard(contextBackground(), uid)
 		if err != nil {
-			return dashboardLoadErrorMsg{err: err}
+			return dashboardLoadErrorMsg{requestedBy: requestedBy{d}, err: err}
 		}
 
-		return dashboardLoadedMsg{dashboard: dashboard}
+		return dashboardLoadedMsg{requestedBy: requestedBy{d}, dashboard: dashboard}
 	}
 }
 
@@ -320,7 +337,7 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 	if selections == nil {
 		selections = cloneVariableValues(d.initialVariables)
 	}
-	previousOptions := cloneVariableOptions(d.variableOptions)
+	previousOptions := optionsToKeep(d.variableOptions, d.variableErrors)
 
 	return func() tea.Msg {
 		options, defaults, err := client.ResolveVariableOptionsWithChanges(
@@ -332,12 +349,13 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 			previousOptions,
 			changedVariables,
 		)
-		if err != nil {
-			return variablesResolveErrorMsg{err: err, generation: generation}
+		var failed grafana.VariablesError
+		if err != nil && !errors.As(err, &failed) {
+			return variablesResolveErrorMsg{requestedBy: requestedBy{d}, err: err, generation: generation}
 		}
 
 		return variablesResolvedMsg{
-			options: options, defaults: defaults, generation: generation,
+			requestedBy: requestedBy{d}, options: options, defaults: defaults, failed: failed, generation: generation,
 		}
 	}
 }
@@ -355,6 +373,7 @@ func (d *dashboardView) invalidatePanelQueries() {
 		d.cancel()
 	}
 	d.generation++
+	d.timer++
 }
 
 func (d *dashboardView) expandPanels() {
@@ -375,6 +394,16 @@ func (d *dashboardView) expandPanels() {
 	d.scroll = 0
 }
 
+// manualRefresh restarts every query, and first retries failed variables.
+func (d *dashboardView) manualRefresh() tea.Cmd {
+	if d.err == nil && len(d.variableErrors) == 0 {
+		return d.refreshAndSchedule()
+	}
+	d.invalidatePanelQueries()
+
+	return d.resolveVariables()
+}
+
 func (d *dashboardView) refreshAndSchedule() tea.Cmd {
 	refresh := d.startRefresh()
 	tick := d.scheduleRefresh()
@@ -385,33 +414,47 @@ func (d *dashboardView) refreshAndSchedule() tea.Cmd {
 	return tea.Batch(refresh, tick)
 }
 
+// scheduleRefresh starts the next refresh timer and retires the previous one.
 func (d *dashboardView) scheduleRefresh() tea.Cmd {
+	d.timer++
 	if d.refresh <= 0 {
 		return nil
 	}
-	generation := d.generation
+	timer := d.timer
 
 	return tea.Tick(d.refresh, func(time.Time) tea.Msg {
-		return dashboardRefreshMsg{generation: generation}
+		return dashboardRefreshMsg{view: d, timer: timer}
 	})
 }
 
+// startRefresh restarts every panel query, cancelling the running ones.
 func (d *dashboardView) startRefresh() tea.Cmd {
 	d.invalidatePanelQueries()
+	d.queries, d.cancel = context.WithCancel(context.Background())
+	clear(d.loading)
+
+	return d.fetchIdlePanels()
+}
+
+// fetchIdlePanels queries the panels that are not waiting for a result. If each
+// automatic refresh restarted a query slower than the interval, that panel
+// would never draw.
+func (d *dashboardView) fetchIdlePanels() tea.Cmd {
 	if len(d.instances) == 0 {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	d.cancel = cancel
 	generation := d.generation
 	widths := d.panelWidths()
 	commands := make([]tea.Cmd, 0, len(d.instances))
 
 	for _, instance := range d.instances {
+		if d.loading[instance.Key] {
+			continue
+		}
 		d.loading[instance.Key] = true
 		commands = append(commands, d.fetchPanel(
-			ctx,
+			d.queries,
 			generation,
 			instance,
 			widths[instance.Key],
@@ -430,17 +473,22 @@ func (d *dashboardView) fetchPanel(
 	timeRange := d.timeRange
 	variables := d.dashboard.Templating.List
 	variableOptions := d.variableOptions
+	variableErrors := d.variableErrors
 	allPanels := grafana.FlattenPanels(d.dashboard.Panels)
 
 	return func() tea.Msg {
 		select {
 		case d.semaphore <- struct{}{}:
-			defer func() { <-d.semaphore }()
+			release := sync.OnceFunc(func() { <-d.semaphore })
+			defer release()
+			defer time.AfterFunc(panelSlotTimeout, release).Stop()
 		case <-ctx.Done():
 			return dashboardPanelErrorMsg{
-				key: instance.Key, generation: generation, err: ctx.Err(),
+				requestedBy: requestedBy{d}, key: instance.Key, generation: generation, err: ctx.Err(),
 			}
 		}
+		ctx, cancel := context.WithTimeout(ctx, panelQueryTimeout)
+		defer cancel()
 
 		maxDataPoints := max(width, 20)
 		result, err := queryPanelData(
@@ -454,15 +502,16 @@ func (d *dashboardView) fetchPanel(
 			instance.Variables,
 			variableOptions,
 			allPanels,
+			variableErrors,
 		)
 		if err != nil {
 			return dashboardPanelErrorMsg{
-				key: instance.Key, generation: generation, err: err,
+				requestedBy: requestedBy{d}, key: instance.Key, generation: generation, err: err,
 			}
 		}
 
 		return dashboardPanelDataMsg{
-			key: instance.Key, generation: generation, result: result,
+			requestedBy: requestedBy{d}, key: instance.Key, generation: generation, result: result,
 		}
 	}
 }
@@ -662,7 +711,6 @@ func (d *dashboardView) renderPanelBody(
 		return cached.body
 	}
 
-	renderer := RendererForPanel(instance.Panel.Type)
 	renderHeight := height
 	warning := ""
 	if len(result.Warnings) > 0 {
@@ -670,7 +718,7 @@ func (d *dashboardView) renderPanelBody(
 		warning = truncateTableText(warning, width) + "\n"
 		renderHeight = max(height-1, 1)
 	}
-	body := warning + renderer.Render(result, instance.Panel, width, renderHeight, nil)
+	body := warning + renderPanel(result, instance.Panel, width, renderHeight, nil)
 	d.bodyCache[instance.Key] = panelBodyCache{
 		result: result, body: body, width: width, height: height,
 	}
@@ -681,6 +729,9 @@ func (d *dashboardView) renderPanelBody(
 func (d *dashboardView) Title() string {
 	if d.dashboard == nil {
 		return "Loading..."
+	}
+	if len(d.variableErrors) > 0 {
+		return d.dashboard.Title + " (failed variables: " + strings.Join(d.variableErrors.Names(), ", ") + ")"
 	}
 
 	return d.dashboard.Title

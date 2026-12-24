@@ -102,10 +102,12 @@ func (c *Client) QueryPanel(
 	fromMs, toMs := resolveTimeRange(timeRange)
 	intervalMs := computeIntervalMsBetween(fromMs, toMs, maxDataPoints)
 	genericTargets := make([]json.RawMessage, 0, len(panel.Targets))
+	tableTargets := make(map[string]string)
 
 	for _, target := range panel.Targets {
 		var metadata struct {
-			Hide bool `json:"hide"`
+			Hide   bool   `json:"hide"`
+			Format string `json:"format"`
 		}
 		_ = json.Unmarshal(target.Raw(), &metadata)
 		if metadata.Hide {
@@ -123,7 +125,7 @@ func (c *Client) QueryPanel(
 		}
 
 		resolvedDatasource := &DatasourceRef{
-			UID:  ResolveVariables(datasource.UID, variables, variableOverrides),
+			UID:  resolveDatasourceVariables(datasource.UID, variables, variableOverrides),
 			Type: datasource.Type,
 		}
 		resolvedDatasource.UID = c.ResolveDatasourceUID(
@@ -160,6 +162,10 @@ func (c *Client) QueryPanel(
 			return nil, fmt.Errorf("building target %q: %w", target.RefID, err)
 		}
 		genericTargets = append(genericTargets, query)
+		// Other panels name their series by the labels on each field.
+		if panel.Type == "table" && metadata.Format == "table" {
+			tableTargets[target.RefID] = resolvedDatasource.UID
+		}
 	}
 
 	if len(genericTargets) > 0 {
@@ -167,6 +173,7 @@ func (c *Client) QueryPanel(
 		if err != nil {
 			return nil, fmt.Errorf("querying datasource: %w", err)
 		}
+		tableFormatFrames(queryResult, tableTargets)
 		maps.Copy(result.Results, queryResult.Results)
 	}
 
@@ -278,8 +285,20 @@ func extractPanelID(target Target) int {
 	return fields.PanelID
 }
 
+// unresolvedDatasourceUID reports whether uid names no concrete datasource.
+// Like Grafana, it treats any leading $ as a variable reference.
 func unresolvedDatasourceUID(uid string) bool {
-	return uid == "" || (strings.HasPrefix(uid, "${") && strings.HasSuffix(uid, "}"))
+	return uid == "" || strings.HasPrefix(uid, "$")
+}
+
+// resolveDatasourceVariables interpolates a datasource reference. Grafana uses
+// the first value when several datasources are selected.
+func resolveDatasourceVariables(
+	uid string,
+	variables []TemplateVariable,
+	overrides map[string]string,
+) string {
+	return resolveVariables(uid, variables, overrides, formatFirst, 0)
 }
 
 //nolint:cyclop // raw target normalization includes datasource, interval, and presentation options
@@ -314,6 +333,7 @@ func buildDSQueryTarget(
 	overrides = resolveIntervalAutoOverrides(variables, overrides, rangeMs)
 	interpolated := interpolateTargetValue(
 		targetMap,
+		"",
 		variables,
 		overrides,
 		intervalMs,
@@ -405,8 +425,24 @@ func resolveIntervalAutoOverrides(
 	return resolved
 }
 
+// targetFieldFormat returns how a target field formats variables. Fields that
+// are not known to need another format keep the plain regex alternation.
+func targetFieldFormat(field, inherited string) string {
+	switch {
+	case inherited != "":
+		return inherited
+	case field == "expr":
+		return formatExpression
+	case field == "legendFormat":
+		return formatGlob
+	default:
+		return ""
+	}
+}
+
 func interpolateTargetValue(
 	value any,
+	format string,
 	variables []TemplateVariable,
 	overrides map[string]string,
 	intervalMs int,
@@ -417,13 +453,14 @@ func interpolateTargetValue(
 ) any {
 	switch typed := value.(type) {
 	case string:
-		resolved := ResolveVariables(typed, variables, overrides)
+		resolved := resolveVariables(typed, variables, overrides, format, 0)
 		return resolveBuiltinVariables(resolved, intervalMs, scrapeIntervalMs, fromMs, toMs, rangeMs)
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, child := range typed {
 			result[key] = interpolateTargetValue(
 				child,
+				targetFieldFormat(key, format),
 				variables,
 				overrides,
 				intervalMs,
@@ -439,6 +476,7 @@ func interpolateTargetValue(
 		for index, child := range typed {
 			result[index] = interpolateTargetValue(
 				child,
+				format,
 				variables,
 				overrides,
 				intervalMs,
@@ -477,6 +515,7 @@ func interpolateTransformations(
 		}
 		value := interpolateTargetValue(
 			options,
+			formatGlob,
 			variables,
 			overrides,
 			intervalMs,

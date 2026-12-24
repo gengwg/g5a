@@ -37,6 +37,68 @@ func TestResolveDatasourceUIDCachesEmptyList(t *testing.T) {
 	}
 }
 
+func TestResolveDatasourceUIDDefaultIsNotShadowedByName(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"main","name":"Main","type":"prometheus","isDefault":true},
+			{"uid":"other","name":"default","type":"prometheus"}
+		]`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := client.ResolveDatasourceUID(t.Context(), "default", ""); got != "main" {
+		t.Errorf("resolved UID = %q, want the default datasource", got)
+	}
+}
+
+// Grafana reads "default" with a type as the default datasource of that type.
+func TestResolveDatasourceUIDDefaultFollowsType(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"logs","name":"Loki","type":"loki","isDefault":true},
+			{"uid":"named","name":"default","type":"tempo"},
+			{"uid":"metrics","name":"Prometheus","type":"prometheus"}
+		]`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct{ typeHint, want string }{
+		{typeHint: "prometheus", want: "metrics"},
+		{typeHint: "mysql", want: "logs"}, // No such datasource: the overall default.
+		{typeHint: "", want: "logs"},
+	} {
+		for range 2 { // The second lookup is answered from the cache.
+			if got := client.ResolveDatasourceUID(t.Context(), "default", test.typeHint); got != test.want {
+				t.Errorf("default with type %q = %q, want %q", test.typeHint, got, test.want)
+			}
+		}
+	}
+}
+
+func TestSavedDefaultDatasourceIsNotShadowedByName(t *testing.T) {
+	t.Parallel()
+
+	datasources := []datasourceInfo{
+		{UID: "other", Name: "default"},
+		{UID: "main", Name: "Main", IsDefault: true},
+	}
+	if got := resolveDatasourceSelection(datasources, "default", "default"); got != "main" {
+		t.Errorf("selected UID = %q, want the default datasource", got)
+	}
+}
+
 func TestResolveDatasourceUIDCoalescesConcurrentFetch(t *testing.T) {
 	t.Parallel()
 
@@ -231,6 +293,39 @@ func TestResolveDatasourceUIDBacksOffRepeatedFailures(t *testing.T) {
 	}
 	if got := requests.Load(); got != 3 {
 		t.Errorf("requests after backoff = %d, want 3", got)
+	}
+}
+
+func TestResolveDatasourceUIDNeverSubstitutesNamedDatasource(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"aaa-staging","name":"Staging","type":"prometheus"},
+			{"uid":"logs","name":"Logs","type":"loki"},
+			{"uid":"zzz-prod","name":"Prod","type":"prometheus","isDefault":true}
+		]`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, reference, typeHint, want string
+	}{
+		{name: "known UID", reference: "aaa-staging", typeHint: "prometheus", want: "aaa-staging"},
+		{name: "known name", reference: "Staging", typeHint: "prometheus", want: "aaa-staging"},
+		{name: "deleted UID", reference: "deleted", typeHint: "prometheus", want: "deleted"},
+		{name: "default", reference: "default", typeHint: "prometheus", want: "zzz-prod"},
+		{name: "export placeholder", reference: "${DS_PROMETHEUS}", typeHint: "prometheus", want: "zzz-prod"},
+		{name: "undefined variable", reference: "$ds", typeHint: "loki", want: "logs"},
+		{name: "type only", reference: "", typeHint: "prometheus", want: "zzz-prod"},
+	}
+	for _, test := range tests {
+		if got := client.ResolveDatasourceUID(t.Context(), test.reference, test.typeHint); got != test.want {
+			t.Errorf("%s: resolved UID = %q, want %q", test.name, got, test.want)
+		}
 	}
 }
 

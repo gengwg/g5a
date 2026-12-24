@@ -106,7 +106,9 @@ func (c *Client) ResolveVariableOptionsWithState(
 }
 
 // ResolveVariableOptionsWithChanges re-fetches query variables that depend on
-// changed selections, directly or through an earlier query variable.
+// changed selections, directly or through an earlier query variable. If some
+// query variables fail, it returns the other results with a [VariablesError].
+// Leave a failed variable out of previousOptions to fetch it again.
 func (c *Client) ResolveVariableOptionsWithChanges(
 	ctx context.Context,
 	variables []TemplateVariable,
@@ -133,9 +135,11 @@ func (c *Client) resolveVariableOptions(
 	previousOptions map[string][]string,
 	changedVariables map[string]bool,
 ) (map[string][]string, map[string]string, error) {
-	invalidated := maps.Clone(changedVariables)
+	invalidated := make(map[string]bool, len(changedVariables))
+	maps.Copy(invalidated, changedVariables)
 	options := make(map[string][]string, len(variables))
 	defaults := make(map[string]string, len(variables))
+	failed := make(VariablesError)
 	var datasources []datasourceInfo
 
 	for _, variable := range variables {
@@ -156,32 +160,22 @@ func (c *Client) resolveVariableOptions(
 				}
 			}
 			opts = datasourceVariableOptions(variable, datasources, variables, defaults)
-			current = resolveDatasourceSelection(current, datasources)
+			current = resolveDatasourceSelection(datasources, current, rawMessageToString(variable.Current.Text))
 		case variableTypeInterval:
 			opts = intervalVariableOptions(variable)
 		case "query":
-			dependsOnChange := invalidateDependentVariable(variable, variables, defaults, invalidated)
-			if !dependsOnChange && !shouldFetchQueryVariable(variable, initialLoad) {
-				if previous, ok := previousOptions[variable.Name]; ok {
-					opts = append([]string(nil), previous...)
-					break
-				}
-				if len(variable.Options) > 0 {
-					opts = parseCustomVariableOptions(variable)
-					break
-				}
-			}
-			fetched, err := c.fetchQueryVariableOptions(
-				ctx,
-				variable,
-				variables,
-				defaults,
-				timeRange,
+			fetched, err := c.queryVariableOptions(
+				ctx, variable, variables, defaults, timeRange, initialLoad, previousOptions, invalidated,
 			)
 			if err != nil {
-				return nil, nil, fmt.Errorf("resolving variable %s: %w", variable.Name, err)
+				failed[variable.Name] = err
+				defaults[variable.Name] = defaultVariableSelection(variable, nil, current)
+				continue
 			}
 			opts = fetched
+			if _, known := previousOptions[variable.Name]; previousOptions != nil && !known {
+				invalidated[variable.Name] = true // it failed before: what depends on it is out of date
+			}
 		default:
 			opts = parseCustomVariableOptions(variable)
 		}
@@ -190,7 +184,36 @@ func (c *Client) resolveVariableOptions(
 		defaults[variable.Name] = defaultVariableSelection(variable, opts, current)
 	}
 
+	if len(failed) > 0 {
+		return options, defaults, failed
+	}
+
 	return options, defaults, nil
+}
+
+// queryVariableOptions returns the known options of a query variable, or fetches
+// them when they are due, depend on a change, or could not be fetched before.
+func (c *Client) queryVariableOptions(
+	ctx context.Context,
+	variable TemplateVariable,
+	variables []TemplateVariable,
+	resolved map[string]string,
+	timeRange TimeRange,
+	initialLoad bool,
+	previousOptions map[string][]string,
+	changed map[string]bool,
+) ([]string, error) {
+	dependsOnChange := invalidateDependentVariable(variable, variables, resolved, changed)
+	if !dependsOnChange && !shouldFetchQueryVariable(variable, initialLoad) {
+		if previous, ok := previousOptions[variable.Name]; ok {
+			return append([]string(nil), previous...), nil
+		}
+		if previousOptions == nil && len(variable.Options) > 0 {
+			return parseCustomVariableOptions(variable), nil
+		}
+	}
+
+	return c.fetchQueryVariableOptions(ctx, variable, variables, resolved, timeRange)
 }
 
 func invalidateDependentVariable(
@@ -219,25 +242,25 @@ func queryVariableDependsOn(
 	if changed[datasourceVariableName] {
 		datasourceUID := ""
 		if variable.Datasource != nil {
-			datasourceUID = ResolveVariables(variable.Datasource.UID, variables, resolved)
+			datasourceUID = resolveDatasourceVariables(variable.Datasource.UID, variables, resolved)
 		}
 		if datasourceUID == "" {
 			return true
 		}
 	}
 	if variable.Datasource != nil &&
-		(textReferencesChangedVariable(variable.Datasource.UID, changed) ||
-			textReferencesChangedVariable(variable.Datasource.Type, changed)) {
+		(textReferencesVariable(variable.Datasource.UID, changed) ||
+			textReferencesVariable(variable.Datasource.Type, changed)) {
 		return true
 	}
 
-	return textReferencesChangedVariable(variable.Definition+"\n"+string(variable.Query)+"\n"+variable.Regex, changed)
+	return textReferencesVariable(variable.Definition+"\n"+string(variable.Query)+"\n"+variable.Regex, changed)
 }
 
-func textReferencesChangedVariable(text string, changed map[string]bool) bool {
+func textReferencesVariable(text string, names map[string]bool) bool {
 	for _, match := range variablePattern.FindAllString(text, -1) {
 		name, _ := variableReference(match)
-		if changed[name] {
+		if names[name] {
 			return true
 		}
 	}
@@ -299,6 +322,10 @@ func datasourceVariableOptions(
 	matcher := compileVariableRegex(resolveVariableRegex(variable.Regex, variables, resolved))
 	options := make([]string, 0, len(datasources))
 
+	// Grafana lists datasources by name and selects the first when the saved one is gone.
+	datasources = slices.SortedStableFunc(slices.Values(datasources), func(left, right datasourceInfo) int {
+		return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
+	})
 	for _, datasource := range datasources {
 		if wantedType != "" && datasource.Type != wantedType {
 			continue
@@ -309,18 +336,27 @@ func datasourceVariableOptions(
 		options = append(options, datasource.UID)
 	}
 
-	slices.Sort(options)
-
 	return options
 }
 
+// resolveDatasourceSelection returns the UID of the selected datasource. The
+// saved text is its name, which still matches when the UID came from another
+// Grafana.
 func resolveDatasourceSelection(
-	current string,
 	datasources []datasourceInfo,
+	current string,
+	savedText string,
 ) string {
-	for _, datasource := range datasources {
-		if current == datasource.UID || current == datasource.Name {
-			return datasource.UID
+	for _, reference := range []string{current, savedText} {
+		for _, datasource := range datasources {
+			if datasource.IsDefault && reference == defaultDatasourceName {
+				return datasource.UID
+			}
+		}
+		for _, datasource := range datasources {
+			if reference == datasource.UID || reference == datasource.Name {
+				return datasource.UID
+			}
 		}
 	}
 
@@ -398,7 +434,7 @@ func (c *Client) fetchQueryVariableOptions(
 	datasourceUID := ""
 	datasourceType := ""
 	if variable.Datasource != nil {
-		datasourceUID = ResolveVariables(variable.Datasource.UID, variables, resolved)
+		datasourceUID = resolveDatasourceVariables(variable.Datasource.UID, variables, resolved)
 		datasourceType = variable.Datasource.Type
 	}
 	if datasourceUID == "" {

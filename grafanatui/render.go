@@ -62,6 +62,23 @@ func RendererForPanel(panelType string) PanelRenderer {
 	return &unsupportedRenderer{panelType: panelType}
 }
 
+// renderPanel draws a panel's data. A renderer panic is shown inside the panel
+// instead of ending the program.
+func renderPanel(
+	result *grafana.QueryResult,
+	panel grafana.Panel,
+	width, height int,
+	hiddenSeries map[string]bool,
+) (rendered string) {
+	defer func() {
+		if r := recover(); r != nil {
+			rendered = centerText(fmt.Sprintf("render error: %v", r), width, height)
+		}
+	}()
+
+	return RendererForPanel(panel.Type).Render(result, panel, width, height, hiddenSeries)
+}
+
 // textRenderer renders Markdown source as readable plain text.
 type textRenderer struct{}
 

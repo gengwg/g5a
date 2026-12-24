@@ -796,6 +796,77 @@ func TestQueryLabelValuesIncludesTimeRange(t *testing.T) {
 	assert.NotEqual(t, start, end)
 }
 
+func TestDatasourceVariableSelection(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"aaa","name":"Staging","type":"prometheus"},
+			{"uid":"mmm","name":"Edge","type":"prometheus"},
+			{"uid":"zzz","name":"Prod","type":"prometheus","isDefault":true},
+			{"uid":"logs","name":"Logs","type":"loki"}
+		]`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		pluginType string
+		text       string
+		value      string
+		want       string
+	}{
+		{name: "default", pluginType: "prometheus", text: "default", value: "default", want: "zzz"},
+		{name: "default of another type", pluginType: "loki", text: "default", value: "default", want: "logs"},
+		{name: "saved UID", pluginType: "prometheus", text: "Staging", value: "aaa", want: "aaa"},
+		{name: "UID from another Grafana", pluginType: "prometheus", text: "Prod", value: "gone", want: "zzz"},
+		{name: "unknown falls back to the first name", pluginType: "prometheus", text: "Gone", value: "gone", want: "mmm"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			_, selections, err := client.ResolveVariableOptions(t.Context(), []grafana.TemplateVariable{{
+				Name: "datasource", Type: "datasource", Query: json.RawMessage(strconv.Quote(test.pluginType)),
+				Current: grafana.TemplateVariableCurrent{
+					Text:  json.RawMessage(strconv.Quote(test.text)),
+					Value: json.RawMessage(strconv.Quote(test.value)),
+				},
+			}})
+			require.NoError(t, err)
+			assert.Equal(t, test.want, selections["datasource"])
+		})
+	}
+}
+
+func TestQueryLabelValuesEscapesMultiValueSelector(t *testing.T) {
+	t.Parallel()
+
+	var selector string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		selector = r.URL.Query().Get("match[]")
+		_, _ = w.Write([]byte(`{"status":"success","data":["node"]}`))
+	}))
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	require.NoError(t, err)
+	variables := []grafana.TemplateVariable{
+		{Name: "instance", Type: "custom", Query: json.RawMessage(`"10.0.0.1:9100,10.0.0.2:9100"`), Multi: true},
+		{
+			Name: "job", Type: "query",
+			Datasource: &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"},
+			Definition: `label_values(up{instance=~"$instance"}, job)`,
+		},
+	}
+	_, _, err = client.ResolveVariableOptionsWithSelections(
+		t.Context(), variables, grafana.TimeRange{From: "now-1h", To: "now"},
+		map[string]string{"instance": "10.0.0.1:9100,10.0.0.2:9100"},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, `up{instance=~"(10\\.0\\.0\\.1:9100|10\\.0\\.0\\.2:9100)"}`, selector)
+}
+
 func TestQueryVariableFailureIsReturned(t *testing.T) {
 	t.Parallel()
 
@@ -957,4 +1028,49 @@ func TestResolveVariableOptions_DatasourceQueryType(t *testing.T) {
 	if len(got) != 2 || got[0] != "critical" || got[1] != "high" {
 		t.Errorf("options = %v, want [critical high]", got)
 	}
+}
+
+func TestResolveVariableOptions_RetryAlsoRefetchesDependents(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/datasources":
+			_, _ = w.Write([]byte(`[{"uid":"prom","name":"Prom","type":"prometheus","isDefault":true}]`))
+		case strings.Contains(r.URL.Path, "/label/cluster/"):
+			_, _ = w.Write([]byte(`{"status":"success","data":["new"]}`))
+		default:
+			_, _ = w.Write([]byte(`{"status":"success","data":["n-new"]}`))
+		}
+	}))
+	defer srv.Close()
+	client, err := grafana.NewClient(srv.URL, grafana.WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+
+	variable := func(name, query, saved string) grafana.TemplateVariable {
+		value := json.RawMessage(strconv.Quote(saved))
+
+		return grafana.TemplateVariable{
+			Name: name, Type: "query", Refresh: 1,
+			Datasource: &grafana.DatasourceRef{UID: "prom", Type: "prometheus"},
+			Query:      json.RawMessage(strconv.Quote(query)),
+			Current:    grafana.TemplateVariableCurrent{Text: value, Value: value},
+		}
+	}
+	// cluster failed before, so its options are missing; node still has those of the old cluster.
+	options, defaults, err := client.ResolveVariableOptionsWithState(
+		t.Context(),
+		[]grafana.TemplateVariable{
+			variable("cluster", "label_values(cluster)", "old"),
+			variable("node", `label_values(up{cluster="$cluster"}, node)`, "n-old"),
+		},
+		grafana.TimeRange{From: "now-1h", To: "now"},
+		nil, false,
+		map[string][]string{"node": {"n-old"}},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "new", defaults["cluster"])
+	assert.Equal(t, []string{"n-new"}, options["node"])
+	assert.Equal(t, "n-new", defaults["node"])
 }
