@@ -177,14 +177,16 @@ func (d *appDriver) send(message tea.Msg) {
 
 func (d *appDriver) push(next view) { d.send(pushDrilldownViewMsg{v: next}) }
 
-func (d *appDriver) key(name string) {
+func (d *appDriver) key(name string) { d.send(keyMessage(name)) }
+
+func keyMessage(name string) tea.KeyMsg {
 	switch name {
 	case keyEsc:
-		d.send(tea.KeyMsg{Type: tea.KeyEsc})
+		return tea.KeyMsg{Type: tea.KeyEsc}
 	case keyEnter:
-		d.send(tea.KeyMsg{Type: tea.KeyEnter})
+		return tea.KeyMsg{Type: tea.KeyEnter}
 	default:
-		d.send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(name)})
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(name)}
 	}
 }
 
@@ -193,6 +195,9 @@ func (d *appDriver) key(name string) {
 type fakeDashboards struct{}
 
 func (fakeDashboards) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := request.Context().Err(); err != nil {
+		return nil, err
+	}
 	body := `{"results":{"A":{"frames":[{
 		"schema":{"refId":"A","fields":[{"name":"Value","type":"number"}]},"data":{"values":[[1]]}
 	}]}}}`

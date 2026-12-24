@@ -299,9 +299,6 @@ func (p *panelView) handlePopAndFilter(msg popAndFilterMsg) (view, tea.Cmd) {
 // allowed so the user can go back.
 func (p *panelView) handleKeyMsgGuarded(msg tea.KeyMsg) (view, tea.Cmd) {
 	if msg.String() == keyEsc {
-		if p.cancel != nil {
-			p.cancel()
-		}
 		return p, func() tea.Msg { return popViewMsg{} }
 	}
 

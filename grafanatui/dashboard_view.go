@@ -274,9 +274,6 @@ func (d *dashboardView) handlePanelError(msg dashboardPanelErrorMsg) {
 func (d *dashboardView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 	switch msg.String() {
 	case keyEsc:
-		if d.cancel != nil {
-			d.cancel()
-		}
 		return d, func() tea.Msg { return popViewMsg{} }
 	case "r":
 		return d, d.manualRefresh()

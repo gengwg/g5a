@@ -382,6 +382,7 @@ func (a *App) handlePopView() (tea.Model, tea.Cmd) {
 
 	popped := a.views[len(a.views)-1]
 	a.views = a.views[:len(a.views)-1]
+	cancelQueries(popped)
 
 	top := a.views[len(a.views)-1]
 	switch current := top.(type) {
@@ -403,6 +404,17 @@ func (a *App) handlePopView() (tea.Model, tea.Cmd) {
 	}
 
 	return a, nil
+}
+
+// cancelQueries stops the queries of a closed view. A view cannot do this when
+// Esc is typed, because an earlier key may have covered it and it stays open.
+func cancelQueries(closed view) {
+	switch closed := closed.(type) {
+	case *dashboardView:
+		closed.invalidatePanelQueries()
+	case *panelView:
+		closed.invalidatePanelQuery()
+	}
 }
 
 // delegateToActiveView forwards a message to the top view on the
