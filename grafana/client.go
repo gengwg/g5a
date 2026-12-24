@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -417,7 +418,7 @@ func parseDurationMs(value string) int {
 
 // ResolveDatasourceUID looks up a datasource by name or type and
 // returns its actual UID. The typeHint is used only when nameOrUID names
-// no datasource: it is empty or a reference like ${DS_PROMETHEUS}. If
+// no datasource: it is empty, "default", or like ${DS_PROMETHEUS}. If
 // the name is already a valid UID or can't be resolved, it returns
 // the original value unchanged, so Grafana reports a missing datasource
 // instead of another one being queried.
@@ -426,7 +427,7 @@ func (c *Client) ResolveDatasourceUID(
 ) string {
 	for {
 		c.dsMutex.Lock()
-		if uid, ok := c.dsCache[nameOrUID]; ok {
+		if uid, ok := c.cachedDatasourceUIDLocked(nameOrUID, typeHint); ok {
 			c.dsMutex.Unlock()
 
 			return uid
@@ -471,20 +472,26 @@ func (c *Client) ResolveDatasourceUID(
 }
 
 func (c *Client) resolveDatasourceUIDLocked(nameOrUID, typeHint string) string {
-	if uid, ok := c.dsCache[nameOrUID]; ok {
+	if uid, ok := c.cachedDatasourceUIDLocked(nameOrUID, typeHint); ok {
 		return uid
 	}
 
-	if typeHint != "" && unresolvedDatasourceUID(nameOrUID) {
+	return nameOrUID
+}
+
+func (c *Client) cachedDatasourceUIDLocked(nameOrUID, typeHint string) (string, bool) {
+	namesNone := nameOrUID == defaultDatasourceName || unresolvedDatasourceUID(nameOrUID)
+	if typeHint != "" && namesNone {
 		if uid, ok := c.dsTypeCache[typeHint]; ok {
 			slog.Debug("resolved datasource variable by type",
 				"variable", nameOrUID, "type", typeHint,
 				"uid", uid)
-			return uid
+			return uid, true
 		}
 	}
+	uid, ok := c.dsCache[nameOrUID]
 
-	return nameOrUID
+	return uid, ok
 }
 
 func (c *Client) populateDatasourceCache(ctx context.Context) {
@@ -517,19 +524,17 @@ func (c *Client) populateDatasourceCache(ctx context.Context) {
 		c.dsTypeCache = make(map[string]string)
 	}
 	c.dsResolved = true
-	defaultUID := ""
 	for _, ds := range datasources {
 		c.dsCache[ds.Name] = ds.UID
 		c.dsCache[ds.UID] = ds.UID
-		if ds.IsDefault {
-			defaultUID = ds.UID
-		}
 		if _, exists := c.dsTypeCache[ds.Type]; !exists || ds.IsDefault {
 			c.dsTypeCache[ds.Type] = ds.UID
 		}
 	}
-	if defaultUID != "" { // after the names: one of them may be "default"
-		c.dsCache[defaultDatasourceName] = defaultUID
+	// After the names, because one of them may be "default".
+	isDefault := func(ds datasourceInfo) bool { return ds.IsDefault }
+	if index := slices.IndexFunc(datasources, isDefault); index >= 0 {
+		c.dsCache[defaultDatasourceName] = datasources[index].UID
 	}
 }
 

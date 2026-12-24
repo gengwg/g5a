@@ -57,6 +57,36 @@ func TestResolveDatasourceUIDDefaultIsNotShadowedByName(t *testing.T) {
 	}
 }
 
+// Grafana reads "default" with a type as the default datasource of that type.
+func TestResolveDatasourceUIDDefaultFollowsType(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"logs","name":"Loki","type":"loki","isDefault":true},
+			{"uid":"named","name":"default","type":"tempo"},
+			{"uid":"metrics","name":"Prometheus","type":"prometheus"}
+		]`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct{ typeHint, want string }{
+		{typeHint: "prometheus", want: "metrics"},
+		{typeHint: "mysql", want: "logs"}, // No such datasource: the overall default.
+		{typeHint: "", want: "logs"},
+	} {
+		for range 2 { // The second lookup is answered from the cache.
+			if got := client.ResolveDatasourceUID(t.Context(), "default", test.typeHint); got != test.want {
+				t.Errorf("default with type %q = %q, want %q", test.typeHint, got, test.want)
+			}
+		}
+	}
+}
+
 func TestSavedDefaultDatasourceIsNotShadowedByName(t *testing.T) {
 	t.Parallel()
 
