@@ -108,7 +108,7 @@ Grafana's complete field-override matcher set, color schemes, and every visualiz
 - Dashboard refresh interval, or 30 seconds when unspecified; string durations, including Grafana's `d` and `w` units, and `refresh: false` are accepted.
 - Explicit CLI interval overrides and `--refresh=0` to disable polling.
 - Zoomed panels use the dashboard interval; hidden dashboard grids do not issue queries.
-- Bounded panel-query concurrency. An automatic refresh skips panels whose query is still running; a manual refresh and variable or time changes cancel and restart them.
+- Bounded panel-query concurrency: four at a time, not counting queries that have run for more than five seconds. An automatic refresh skips panels whose query is still running; a manual refresh and variable or time changes cancel and restart them.
 - Stale responses cannot overwrite newer variable/time selections.
 - One failed panel does not clear other panels.
 - A query variable that cannot be resolved keeps its saved selection. Panels that use it show the reason, the breadcrumb names the variable, and `r` tries it again. Other panels are not affected.

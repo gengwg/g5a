@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -18,6 +19,9 @@ import (
 const (
 	dashboardQueryConcurrency = 4
 	panelQueryTimeout         = 60 * time.Second
+	// A query keeps its slot this long, so that a datasource which does not
+	// answer cannot hold up the other panels.
+	panelSlotTimeout = 5 * time.Second
 )
 
 type dashboardPanelDataMsg struct {
@@ -478,7 +482,9 @@ func (d *dashboardView) fetchPanel(
 	return func() tea.Msg {
 		select {
 		case d.semaphore <- struct{}{}:
-			defer func() { <-d.semaphore }()
+			release := sync.OnceFunc(func() { <-d.semaphore })
+			defer release()
+			defer time.AfterFunc(panelSlotTimeout, release).Stop()
 		case <-ctx.Done():
 			return dashboardPanelErrorMsg{
 				requestedBy: requestedBy{d}, key: instance.Key, generation: generation, err: ctx.Err(),

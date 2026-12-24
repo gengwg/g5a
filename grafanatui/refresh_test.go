@@ -3,6 +3,7 @@ package grafanatui
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -149,29 +151,27 @@ func newSlowPanelDashboard(t *testing.T, client *grafana.Client) *dashboardView 
 	view := newDashboardView(client, "fixture")
 	view.dashboard = &grafana.Dashboard{Title: "Refresh"}
 	for _, name := range []string{"slow", "fast"} {
-		view.instances = append(view.instances, grafana.PanelInstance{
-			Key: name,
-			Panel: grafana.Panel{
-				Type: "stat", Title: name,
-				Datasource: &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"},
-				Targets:    []grafana.Target{refreshTarget(t, name)},
-				GridPos:    grafana.GridPos{W: 12, H: 4},
-			},
-		})
+		view.instances = append(view.instances, refreshInstance(t, name))
 	}
 
 	return view
 }
 
-func refreshTarget(t *testing.T, expression string) grafana.Target {
+// refreshInstance is a panel whose key and query are both name.
+func refreshInstance(t *testing.T, name string) grafana.PanelInstance {
 	t.Helper()
 
 	var target grafana.Target
-	if err := target.UnmarshalJSON([]byte(`{"refId":"A","expr":"` + expression + `"}`)); err != nil {
+	if err := target.UnmarshalJSON([]byte(`{"refId":"A","expr":"` + name + `"}`)); err != nil {
 		t.Fatal(err)
 	}
 
-	return target
+	return grafana.PanelInstance{Key: name, Panel: grafana.Panel{
+		Type: "stat", Title: name,
+		Datasource: &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"},
+		Targets:    []grafana.Target{target},
+		GridPos:    grafana.GridPos{W: 12, H: 4},
+	}}
 }
 
 // runCommands runs a command tree the way Bubble Tea does, one goroutine each.
@@ -213,4 +213,53 @@ func receiveMessage(t *testing.T, messages <-chan tea.Msg) tea.Msg {
 		t.Fatal("no query result arrived")
 		return nil
 	}
+}
+
+// A query that does not answer must not keep healthy panels waiting until it
+// times out.
+func TestStuckQueriesReleaseTheirSlots(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		client, err := grafana.NewClient(
+			"https://grafana.example.com", grafana.WithHTTPClient(&http.Client{Transport: stuckTransport{}}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := newDashboardView(client, "fixture")
+		view.dashboard = &grafana.Dashboard{Title: "Stuck"}
+		messages := make(chan tea.Msg, 64)
+		for index := range 2 * dashboardQueryConcurrency {
+			view.instances = append(view.instances, refreshInstance(t, fmt.Sprintf("stuck%d", index)))
+		}
+		runCommands(view.startRefresh(), messages)
+		synctest.Wait() // The stuck queries now hold every slot.
+		view.instances = append(view.instances, refreshInstance(t, "healthy"))
+		runCommands(view.fetchIdlePanels(), messages)
+
+		start := time.Now()
+		for view.results["healthy"] == nil {
+			view.Update(<-messages)
+		}
+		if waited := time.Since(start); waited >= panelQueryTimeout {
+			t.Errorf("healthy panel waited %s for stuck queries", waited)
+		}
+		view.cancel()
+	})
+}
+
+// stuckTransport never answers a query for a "stuck" expression.
+type stuckTransport struct{}
+
+func (stuckTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Body != nil {
+		body, _ := io.ReadAll(request.Body)
+		if strings.Contains(string(body), `"expr":"stuck`) {
+			<-request.Context().Done()
+			return nil, request.Context().Err()
+		}
+	}
+
+	return fakeDashboards{}.RoundTrip(request)
 }
