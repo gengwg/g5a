@@ -1029,3 +1029,46 @@ func TestResolveVariableOptions_DatasourceQueryType(t *testing.T) {
 		t.Errorf("options = %v, want [critical high]", got)
 	}
 }
+
+func TestResolveVariableOptions_RetryAlsoRefetchesDependents(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/datasources":
+			_, _ = w.Write([]byte(`[{"uid":"prom","name":"Prom","type":"prometheus","isDefault":true}]`))
+		case strings.Contains(r.URL.Path, "/label/cluster/"):
+			_, _ = w.Write([]byte(`{"status":"success","data":["new"]}`))
+		default:
+			_, _ = w.Write([]byte(`{"status":"success","data":["n-new"]}`))
+		}
+	}))
+	defer srv.Close()
+	client, err := grafana.NewClient(srv.URL, grafana.WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+
+	variable := func(name, query, saved string) grafana.TemplateVariable {
+		return grafana.TemplateVariable{
+			Name: name, Type: "query", Refresh: 1,
+			Datasource: &grafana.DatasourceRef{UID: "prom", Type: "prometheus"},
+			Query:      json.RawMessage(strconv.Quote(query)),
+			Current:    grafana.TemplateVariableCurrent{Text: json.RawMessage(strconv.Quote(saved)), Value: json.RawMessage(strconv.Quote(saved))},
+		}
+	}
+	// cluster failed before, so its options are missing; node still has those of the old cluster.
+	options, defaults, err := client.ResolveVariableOptionsWithState(
+		t.Context(),
+		[]grafana.TemplateVariable{
+			variable("cluster", "label_values(cluster)", "old"),
+			variable("node", `label_values(up{cluster="$cluster"}, node)`, "n-old"),
+		},
+		grafana.TimeRange{From: "now-1h", To: "now"},
+		nil, false,
+		map[string][]string{"node": {"n-old"}},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "new", defaults["cluster"])
+	assert.Equal(t, []string{"n-new"}, options["node"])
+	assert.Equal(t, "n-new", defaults["node"])
+}

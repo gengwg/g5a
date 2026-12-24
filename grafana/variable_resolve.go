@@ -135,7 +135,8 @@ func (c *Client) resolveVariableOptions(
 	previousOptions map[string][]string,
 	changedVariables map[string]bool,
 ) (map[string][]string, map[string]string, error) {
-	invalidated := maps.Clone(changedVariables)
+	invalidated := make(map[string]bool, len(changedVariables))
+	maps.Copy(invalidated, changedVariables)
 	options := make(map[string][]string, len(variables))
 	defaults := make(map[string]string, len(variables))
 	failed := make(VariablesError)
@@ -172,6 +173,9 @@ func (c *Client) resolveVariableOptions(
 				continue
 			}
 			opts = fetched
+			if _, known := previousOptions[variable.Name]; previousOptions != nil && !known {
+				invalidated[variable.Name] = true // it failed before: what depends on it is out of date
+			}
 		default:
 			opts = parseCustomVariableOptions(variable)
 		}
