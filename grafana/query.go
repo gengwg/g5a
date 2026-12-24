@@ -123,7 +123,7 @@ func (c *Client) QueryPanel(
 		}
 
 		resolvedDatasource := &DatasourceRef{
-			UID:  ResolveVariables(datasource.UID, variables, variableOverrides),
+			UID:  resolveDatasourceVariables(datasource.UID, variables, variableOverrides),
 			Type: datasource.Type,
 		}
 		resolvedDatasource.UID = c.ResolveDatasourceUID(
@@ -278,8 +278,22 @@ func extractPanelID(target Target) int {
 	return fields.PanelID
 }
 
+// unresolvedDatasourceUID reports whether uid names no concrete datasource.
+// Like Grafana, it treats any leading $ as a variable reference.
 func unresolvedDatasourceUID(uid string) bool {
-	return uid == "" || (strings.HasPrefix(uid, "${") && strings.HasSuffix(uid, "}"))
+	return uid == "" || strings.HasPrefix(uid, "$")
+}
+
+// resolveDatasourceVariables interpolates a datasource reference. Grafana uses
+// the first value when several datasources are selected.
+func resolveDatasourceVariables(
+	uid string,
+	variables []TemplateVariable,
+	overrides map[string]string,
+) string {
+	first, _, _ := strings.Cut(resolveVariables(uid, variables, overrides, "raw", 0), ",")
+
+	return first
 }
 
 //nolint:cyclop // raw target normalization includes datasource, interval, and presentation options

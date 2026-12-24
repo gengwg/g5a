@@ -187,6 +187,51 @@ func TestQueryPanel_MultiValueFormatFollowsField(t *testing.T) {
 	}
 }
 
+func TestQueryPanel_DatasourceReference(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		uid  string
+		want string
+	}{
+		{name: "several selected datasources use the first", uid: "${datasource}", want: "prom2"},
+		{name: "a deleted datasource is left for Grafana to reject", uid: "deleted", want: "deleted"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var request struct {
+				Queries []struct {
+					Datasource grafana.DatasourceRef `json:"datasource"`
+				} `json:"queries"`
+			}
+			server := newDSQueryServer(t, &request)
+			defer server.Close()
+			client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			panel := grafana.Panel{
+				ID: 1, Type: "stat",
+				Datasource: &grafana.DatasourceRef{UID: test.uid, Type: "prometheus"},
+				Targets:    []grafana.Target{mustUnmarshalTarget(t, `{"refId":"A","expr":"up"}`)},
+			}
+			_, err = client.QueryPanel(
+				t.Context(), panel, grafana.TimeRange{From: "now-1h", To: "now"}, 100,
+				[]grafana.TemplateVariable{{Name: "datasource", Type: "datasource", Multi: true}},
+				map[string]string{"datasource": "prom2,prom1"}, nil,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := request.Queries[0].Datasource.UID; got != test.want {
+				t.Errorf("queried datasource %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestQueryPanel_TransformationComparesPlainValue(t *testing.T) {
 	t.Parallel()
 

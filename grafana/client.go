@@ -44,7 +44,8 @@ type Client struct {
 
 	// dsCache maps datasource name → UID, lazily populated.
 	dsCache map[string]string
-	// dsTypeCache maps datasource type → first UID of that type.
+	// dsTypeCache maps datasource type → UID of the default datasource of
+	// that type, or else the first one.
 	dsTypeCache     map[string]string
 	scrapeCache     map[string]int
 	dsResolved      bool
@@ -350,10 +351,14 @@ func (c *Client) setAuthHeader(request *http.Request) {
 
 // datasourceInfo represents a datasource from the Grafana API.
 type datasourceInfo struct {
-	UID  string `json:"uid"`
-	Name string `json:"name"`
-	Type string `json:"type"`
+	UID       string `json:"uid"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	IsDefault bool   `json:"isDefault"`
 }
+
+// defaultDatasourceName is Grafana's reserved reference to the default datasource.
+const defaultDatasourceName = "default"
 
 func (c *Client) datasourceScrapeInterval(ctx context.Context, uid string) int {
 	c.dsMutex.Lock()
@@ -411,10 +416,11 @@ func parseDurationMs(value string) int {
 }
 
 // ResolveDatasourceUID looks up a datasource by name or type and
-// returns its actual UID. The typeHint is used as a fallback when
-// the nameOrUID is a variable reference like ${DS_PROMETHEUS}. If
+// returns its actual UID. The typeHint is used only when nameOrUID names
+// no datasource: it is empty or a reference like ${DS_PROMETHEUS}. If
 // the name is already a valid UID or can't be resolved, it returns
-// the original value unchanged.
+// the original value unchanged, so Grafana reports a missing datasource
+// instead of another one being queried.
 func (c *Client) ResolveDatasourceUID(
 	ctx context.Context, nameOrUID, typeHint string,
 ) string {
@@ -469,8 +475,7 @@ func (c *Client) resolveDatasourceUIDLocked(nameOrUID, typeHint string) string {
 		return uid
 	}
 
-	// For variable UIDs like ${DS_PROMETHEUS}, fall back to type.
-	if typeHint != "" {
+	if typeHint != "" && unresolvedDatasourceUID(nameOrUID) {
 		if uid, ok := c.dsTypeCache[typeHint]; ok {
 			slog.Debug("resolved datasource variable by type",
 				"variable", nameOrUID, "type", typeHint,
@@ -515,9 +520,10 @@ func (c *Client) populateDatasourceCache(ctx context.Context) {
 	for _, ds := range datasources {
 		c.dsCache[ds.Name] = ds.UID
 		c.dsCache[ds.UID] = ds.UID
-
-		// Store first datasource per type for variable resolution.
-		if _, exists := c.dsTypeCache[ds.Type]; !exists {
+		if ds.IsDefault {
+			c.dsCache[defaultDatasourceName] = ds.UID
+		}
+		if _, exists := c.dsTypeCache[ds.Type]; !exists || ds.IsDefault {
 			c.dsTypeCache[ds.Type] = ds.UID
 		}
 	}

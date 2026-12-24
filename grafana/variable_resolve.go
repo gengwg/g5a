@@ -156,7 +156,7 @@ func (c *Client) resolveVariableOptions(
 				}
 			}
 			opts = datasourceVariableOptions(variable, datasources, variables, defaults)
-			current = resolveDatasourceSelection(current, datasources)
+			current = resolveDatasourceSelection(datasources, current, rawMessageToString(variable.Current.Text))
 		case variableTypeInterval:
 			opts = intervalVariableOptions(variable)
 		case "query":
@@ -219,7 +219,7 @@ func queryVariableDependsOn(
 	if changed[datasourceVariableName] {
 		datasourceUID := ""
 		if variable.Datasource != nil {
-			datasourceUID = ResolveVariables(variable.Datasource.UID, variables, resolved)
+			datasourceUID = resolveDatasourceVariables(variable.Datasource.UID, variables, resolved)
 		}
 		if datasourceUID == "" {
 			return true
@@ -299,6 +299,10 @@ func datasourceVariableOptions(
 	matcher := compileVariableRegex(resolveVariableRegex(variable.Regex, variables, resolved))
 	options := make([]string, 0, len(datasources))
 
+	// Grafana lists datasources by name and selects the first when the saved one is gone.
+	datasources = slices.SortedStableFunc(slices.Values(datasources), func(left, right datasourceInfo) int {
+		return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
+	})
 	for _, datasource := range datasources {
 		if wantedType != "" && datasource.Type != wantedType {
 			continue
@@ -309,18 +313,23 @@ func datasourceVariableOptions(
 		options = append(options, datasource.UID)
 	}
 
-	slices.Sort(options)
-
 	return options
 }
 
+// resolveDatasourceSelection returns the UID of the selected datasource. The
+// saved text is its name, which still matches when the UID came from another
+// Grafana.
 func resolveDatasourceSelection(
-	current string,
 	datasources []datasourceInfo,
+	current string,
+	savedText string,
 ) string {
-	for _, datasource := range datasources {
-		if current == datasource.UID || current == datasource.Name {
-			return datasource.UID
+	for _, reference := range []string{current, savedText} {
+		for _, datasource := range datasources {
+			if reference == datasource.UID || reference == datasource.Name ||
+				(reference == defaultDatasourceName && datasource.IsDefault) {
+				return datasource.UID
+			}
 		}
 	}
 
@@ -398,7 +407,7 @@ func (c *Client) fetchQueryVariableOptions(
 	datasourceUID := ""
 	datasourceType := ""
 	if variable.Datasource != nil {
-		datasourceUID = ResolveVariables(variable.Datasource.UID, variables, resolved)
+		datasourceUID = resolveDatasourceVariables(variable.Datasource.UID, variables, resolved)
 		datasourceType = variable.Datasource.Type
 	}
 	if datasourceUID == "" {

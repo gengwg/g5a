@@ -796,6 +796,50 @@ func TestQueryLabelValuesIncludesTimeRange(t *testing.T) {
 	assert.NotEqual(t, start, end)
 }
 
+func TestDatasourceVariableSelection(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"aaa","name":"Staging","type":"prometheus"},
+			{"uid":"mmm","name":"Edge","type":"prometheus"},
+			{"uid":"zzz","name":"Prod","type":"prometheus","isDefault":true},
+			{"uid":"logs","name":"Logs","type":"loki"}
+		]`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		pluginType string
+		text       string
+		value      string
+		want       string
+	}{
+		{name: "default", pluginType: "prometheus", text: "default", value: "default", want: "zzz"},
+		{name: "default of another type", pluginType: "loki", text: "default", value: "default", want: "logs"},
+		{name: "saved UID", pluginType: "prometheus", text: "Staging", value: "aaa", want: "aaa"},
+		{name: "UID from another Grafana", pluginType: "prometheus", text: "Prod", value: "gone", want: "zzz"},
+		{name: "unknown falls back to the first name", pluginType: "prometheus", text: "Gone", value: "gone", want: "mmm"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			_, selections, err := client.ResolveVariableOptions(t.Context(), []grafana.TemplateVariable{{
+				Name: "datasource", Type: "datasource", Query: json.RawMessage(strconv.Quote(test.pluginType)),
+				Current: grafana.TemplateVariableCurrent{
+					Text:  json.RawMessage(strconv.Quote(test.text)),
+					Value: json.RawMessage(strconv.Quote(test.value)),
+				},
+			}})
+			require.NoError(t, err)
+			assert.Equal(t, test.want, selections["datasource"])
+		})
+	}
+}
+
 func TestQueryLabelValuesEscapesMultiValueSelector(t *testing.T) {
 	t.Parallel()
 

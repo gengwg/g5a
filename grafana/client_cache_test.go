@@ -234,6 +234,39 @@ func TestResolveDatasourceUIDBacksOffRepeatedFailures(t *testing.T) {
 	}
 }
 
+func TestResolveDatasourceUIDNeverSubstitutesNamedDatasource(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"aaa-staging","name":"Staging","type":"prometheus"},
+			{"uid":"logs","name":"Logs","type":"loki"},
+			{"uid":"zzz-prod","name":"Prod","type":"prometheus","isDefault":true}
+		]`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, reference, typeHint, want string
+	}{
+		{name: "known UID", reference: "aaa-staging", typeHint: "prometheus", want: "aaa-staging"},
+		{name: "known name", reference: "Staging", typeHint: "prometheus", want: "aaa-staging"},
+		{name: "deleted UID", reference: "deleted", typeHint: "prometheus", want: "deleted"},
+		{name: "default", reference: "default", typeHint: "prometheus", want: "zzz-prod"},
+		{name: "export placeholder", reference: "${DS_PROMETHEUS}", typeHint: "prometheus", want: "zzz-prod"},
+		{name: "undefined variable", reference: "$ds", typeHint: "loki", want: "logs"},
+		{name: "type only", reference: "", typeHint: "prometheus", want: "zzz-prod"},
+	}
+	for _, test := range tests {
+		if got := client.ResolveDatasourceUID(t.Context(), test.reference, test.typeHint); got != test.want {
+			t.Errorf("%s: resolved UID = %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
 func TestDatasourceScrapeIntervalCachesMissingUID(t *testing.T) {
 	t.Parallel()
 
