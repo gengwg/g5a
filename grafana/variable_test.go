@@ -3,6 +3,8 @@ package grafana_test
 
 import (
 	"encoding/json"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/gengwg/g5a/grafana"
@@ -144,6 +146,75 @@ func TestResolveVariables_RegexEscapesMultiValue(t *testing.T) {
 	want := `up{cluster=~"(a\.1|b-2)"}`
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The default format goes inside a quoted PromQL or LogQL string, so unquoting
+// it must give a regex that matches exactly the selected values.
+func TestResolveVariables_DefaultFormatSurvivesQuotedString(t *testing.T) {
+	t.Parallel()
+
+	values := []string{"10.0.0.1:9100", "node+1", "disk(a)", `share\data`}
+	saved, err := json.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := make([]grafana.TemplateVariableOption, 0, len(values))
+	for _, value := range values {
+		options = append(options, grafana.TemplateVariableOption{Text: value, Value: value})
+	}
+	tests := []struct {
+		name     string
+		variable grafana.TemplateVariable
+		override string
+		want     string
+		matches  []string
+	}{
+		{
+			name:     "several values",
+			variable: grafana.TemplateVariable{Multi: true, Current: grafana.TemplateVariableCurrent{Value: saved}},
+			want:     `"(10\\.0\\.0\\.1:9100|node\\+1|disk\\(a\\)|share\\\\data)"`,
+			matches:  values,
+		},
+		{
+			name:     "all values",
+			variable: grafana.TemplateVariable{IncludeAll: true, Options: options},
+			override: "$__all",
+			want:     `"(10\\.0\\.0\\.1:9100|node\\+1|disk\\(a\\)|share\\\\data)"`,
+			matches:  values,
+		},
+		{
+			name:     "one value",
+			variable: grafana.TemplateVariable{Multi: true},
+			override: "10.0.0.1:9100",
+			want:     `"10\\.0\\.0\\.1:9100"`,
+			matches:  values[:1],
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			test.variable.Name = "instance"
+			got := grafana.ResolveVariables(
+				`"$instance"`, []grafana.TemplateVariable{test.variable}, map[string]string{"instance": test.override},
+			)
+			if got != test.want {
+				t.Errorf("got %s, want %s", got, test.want)
+			}
+			unquoted, err := strconv.Unquote(got)
+			if err != nil {
+				t.Fatalf("%s is not a valid quoted string: %v", got, err)
+			}
+			matcher := regexp.MustCompile("^(?:" + unquoted + ")$")
+			for _, value := range test.matches {
+				if !matcher.MatchString(value) {
+					t.Errorf("%s does not match %q", got, value)
+				}
+			}
+			if matcher.MatchString("10x0x0x1:9100") {
+				t.Errorf("%s matches an unselected value", got)
+			}
+		})
 	}
 }
 

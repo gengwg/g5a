@@ -31,10 +31,12 @@ Legacy timeseries targets without explicit `instant` or `range` fields default t
 | Dependent variables | Resolved in dashboard order; selection edits refresh direct and transitive query/datasource dependencies |
 | Regex extraction | Supported, including escaped interpolation, datasource-variable filters, filtering without a capture group, and the first capture group |
 | Multi-value and All | Supported, including repeat expansion |
-| Raw, pipe, regex, CSV, JSON, query-param formatting | Supported |
+| Raw, pipe, regex, glob, text, CSV, JSON, query-param formatting | Supported |
 | Saved multi-value selections | Supported |
 | Dashboard schema v2 | GridLayout and RowsLayout supported; datasource, query, custom, constant, textbox, interval, and switch variables |
 | Interval Auto | Supported with `auto_min` and `auto_count`, including dependent variables and legacy Auto selections |
+
+Without an explicit format, Prometheus and Loki expressions and variable queries receive multi-value selections as an alternation escaped for a quoted string, panel titles show `a + b` or `All`, text panels show `a, b`, and legends and transformation options use Grafana's glob form (`a` or `{a,b}`). Other datasources' query fields receive a plain regex alternation; their own quoting rules are not implemented.
 
 Query and datasource regexes interpolate with Grafana's regex formatter: single values are escaped, multi-value selections become escaped alternations, and explicit formats such as `:raw` are preserved. Patterns without a capture group keep the whole value; a first capture group extracts that group. Regex-only dependencies refresh on selection edits.
 

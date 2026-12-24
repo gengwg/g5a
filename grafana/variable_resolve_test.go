@@ -796,6 +796,33 @@ func TestQueryLabelValuesIncludesTimeRange(t *testing.T) {
 	assert.NotEqual(t, start, end)
 }
 
+func TestQueryLabelValuesEscapesMultiValueSelector(t *testing.T) {
+	t.Parallel()
+
+	var selector string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		selector = r.URL.Query().Get("match[]")
+		_, _ = w.Write([]byte(`{"status":"success","data":["node"]}`))
+	}))
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	require.NoError(t, err)
+	variables := []grafana.TemplateVariable{
+		{Name: "instance", Type: "custom", Query: json.RawMessage(`"10.0.0.1:9100,10.0.0.2:9100"`), Multi: true},
+		{
+			Name: "job", Type: "query",
+			Datasource: &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"},
+			Definition: `label_values(up{instance=~"$instance"}, job)`,
+		},
+	}
+	_, _, err = client.ResolveVariableOptionsWithSelections(
+		t.Context(), variables, grafana.TimeRange{From: "now-1h", To: "now"},
+		map[string]string{"instance": "10.0.0.1:9100,10.0.0.2:9100"},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, `up{instance=~"(10\\.0\\.0\\.1:9100|10\\.0\\.0\\.2:9100)"}`, selector)
+}
+
 func TestQueryVariableFailureIsReturned(t *testing.T) {
 	t.Parallel()
 

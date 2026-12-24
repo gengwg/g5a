@@ -391,7 +391,7 @@ func newPanelInstance(
 	repeatIndex int,
 	repeatLength int,
 ) PanelInstance {
-	panel.Title = ResolveVariables(panel.Title, variables, overrides)
+	panel.Title = resolveVariables(panel.Title, variables, overrides, formatText, 0)
 	resolveTextPanelOptions(&panel, variables, overrides)
 
 	return PanelInstance{
@@ -416,7 +416,7 @@ func resolveTextPanelOptions(panel *Panel, variables []TemplateVariable, overrid
 	if !ok || json.Unmarshal(raw, &content) != nil {
 		return
 	}
-	options["content"] = mustMarshal(ResolveVariables(content, variables, overrides))
+	options["content"] = mustMarshal(resolveVariables(content, variables, overrides, formatHTML, 0))
 	panel.Options = mustMarshal(options)
 }
 

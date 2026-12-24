@@ -65,6 +65,61 @@ func TestExpandPanels_HorizontalRepeat(t *testing.T) {
 	}
 }
 
+func TestExpandPanels_TextIsNotEscaped(t *testing.T) {
+	t.Parallel()
+
+	variables := []grafana.TemplateVariable{{
+		Name: "instance", Multi: true, IncludeAll: true,
+		Options: []grafana.TemplateVariableOption{{Value: "10.0.0.1:9100"}, {Value: "10.0.0.2:9100"}},
+	}}
+	tests := []struct {
+		name        string
+		selected    string
+		wantTitle   string
+		wantContent string
+	}{
+		{
+			name: "one value", selected: "10.0.0.1:9100",
+			wantTitle: "CPU 10.0.0.1:9100", wantContent: "Host 10.0.0.1:9100",
+		},
+		{
+			name: "several values", selected: "10.0.0.1:9100,10.0.0.2:9100",
+			wantTitle: "CPU 10.0.0.1:9100 + 10.0.0.2:9100", wantContent: "Host 10.0.0.1:9100, 10.0.0.2:9100",
+		},
+		{
+			name: "all values", selected: "$__all",
+			wantTitle: "CPU All", wantContent: "Host 10.0.0.1:9100, 10.0.0.2:9100",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			instances := grafana.ExpandPanels(
+				[]grafana.Panel{{
+					ID: 1, Type: "text", Title: "CPU $instance",
+					Options: json.RawMessage(`{"content":"Host $instance"}`),
+				}},
+				variables, nil, map[string]string{"instance": test.selected},
+			)
+			if len(instances) != 1 {
+				t.Fatalf("got %d instances, want 1", len(instances))
+			}
+			if got := instances[0].Panel.Title; got != test.wantTitle {
+				t.Errorf("title = %q, want %q", got, test.wantTitle)
+			}
+			var options struct {
+				Content string `json:"content"`
+			}
+			if err := json.Unmarshal(instances[0].Panel.Options, &options); err != nil {
+				t.Fatal(err)
+			}
+			if options.Content != test.wantContent {
+				t.Errorf("content = %q, want %q", options.Content, test.wantContent)
+			}
+		})
+	}
+}
+
 func TestExpandPanels_ExpandedRowRepeat(t *testing.T) {
 	t.Parallel()
 

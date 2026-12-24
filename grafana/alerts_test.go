@@ -16,6 +16,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestQueryAlertListMultiValueVariableWithRegexCharacters(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"groups":[{"name":"g","file":"f","rules":[{
+			"name":"Disk full on 10.0.0.1:9100","state":"firing","type":"alerting",
+			"alerts":[{"state":"Alerting","labels":{"instance":"10.0.0.1:9100"}}]
+		}]}]}}`))
+	}))
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	require.NoError(t, err)
+	panel := grafana.Panel{Options: json.RawMessage(`{
+		"datasource":"grafana","alertName":"$instance",
+		"alertInstanceLabelFilter":"{instance=~\"$instance\"}"
+	}`)}
+	result, err := client.QueryAlertList(
+		t.Context(), panel, "", []grafana.TemplateVariable{{Name: "instance", Multi: true}},
+		map[string]string{"instance": "10.0.0.1:9100"},
+	)
+	require.NoError(t, err)
+	require.Len(t, result.Alerts, 1)
+	assert.Len(t, result.Alerts[0].Instances, 1)
+}
+
 func TestQueryAlertListUnifiedFilters(t *testing.T) {
 	t.Parallel()
 

@@ -314,6 +314,7 @@ func buildDSQueryTarget(
 	overrides = resolveIntervalAutoOverrides(variables, overrides, rangeMs)
 	interpolated := interpolateTargetValue(
 		targetMap,
+		"",
 		variables,
 		overrides,
 		intervalMs,
@@ -405,8 +406,24 @@ func resolveIntervalAutoOverrides(
 	return resolved
 }
 
+// targetFieldFormat returns how a target field formats variables. Fields that
+// are not known to need another format keep the plain regex alternation.
+func targetFieldFormat(field, inherited string) string {
+	switch {
+	case inherited != "":
+		return inherited
+	case field == "expr":
+		return formatExpression
+	case field == "legendFormat":
+		return formatGlob
+	default:
+		return ""
+	}
+}
+
 func interpolateTargetValue(
 	value any,
+	format string,
 	variables []TemplateVariable,
 	overrides map[string]string,
 	intervalMs int,
@@ -417,13 +434,14 @@ func interpolateTargetValue(
 ) any {
 	switch typed := value.(type) {
 	case string:
-		resolved := ResolveVariables(typed, variables, overrides)
+		resolved := resolveVariables(typed, variables, overrides, format, 0)
 		return resolveBuiltinVariables(resolved, intervalMs, scrapeIntervalMs, fromMs, toMs, rangeMs)
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, child := range typed {
 			result[key] = interpolateTargetValue(
 				child,
+				targetFieldFormat(key, format),
 				variables,
 				overrides,
 				intervalMs,
@@ -439,6 +457,7 @@ func interpolateTargetValue(
 		for index, child := range typed {
 			result[index] = interpolateTargetValue(
 				child,
+				format,
 				variables,
 				overrides,
 				intervalMs,
@@ -477,6 +496,7 @@ func interpolateTransformations(
 		}
 		value := interpolateTargetValue(
 			options,
+			formatGlob,
 			variables,
 			overrides,
 			intervalMs,

@@ -115,7 +115,7 @@ func (c *Client) QueryAlertList(
 	if err := json.Unmarshal(panel.Options, &opts); err != nil {
 		return nil, fmt.Errorf("decoding alert-list options: %w", err)
 	}
-	opts.AlertName = ResolveVariables(opts.AlertName, variables, variableOverrides)
+	opts.AlertName = resolveVariables(opts.AlertName, variables, variableOverrides, formatGlob, 0)
 	opts.AlertInstanceLabelFilter = ResolveVariables(
 		opts.AlertInstanceLabelFilter, variables, variableOverrides,
 	)
