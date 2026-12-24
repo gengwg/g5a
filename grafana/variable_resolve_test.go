@@ -867,6 +867,47 @@ func TestQueryLabelValuesEscapesMultiValueSelector(t *testing.T) {
 	assert.Equal(t, `up{instance=~"(10\\.0\\.0\\.1:9100|10\\.0\\.0\\.2:9100)"}`, selector)
 }
 
+// A variable set to All stands for the options just fetched, not for the ones
+// saved in the dashboard, which are often missing or old.
+func TestDependentVariableUsesFetchedOptionsForAll(t *testing.T) {
+	t.Parallel()
+
+	for _, saved := range [][]grafana.TemplateVariableOption{nil, {{Text: "old", Value: "old"}}} {
+		var selector string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/label/cluster/") {
+				_, _ = w.Write([]byte(`{"status":"success","data":["c.1","c2"]}`))
+				return
+			}
+			selector = r.URL.Query().Get("match[]")
+			_, _ = w.Write([]byte(`{"status":"success","data":["n1"]}`))
+		}))
+		t.Cleanup(server.Close)
+		client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+		require.NoError(t, err)
+		datasource := &grafana.DatasourceRef{UID: "prom1", Type: "prometheus"}
+		all := grafana.TemplateVariableCurrent{Value: json.RawMessage(`["$__all"]`)}
+		variables := []grafana.TemplateVariable{
+			{
+				Name: "cluster", Type: "query", Refresh: 1, Multi: true, IncludeAll: true, Current: all,
+				Datasource: datasource, Definition: "label_values(up, cluster)", Options: saved,
+			},
+			{
+				Name: "node", Type: "query", Refresh: 1, Multi: true, IncludeAll: true, Current: all,
+				Datasource: datasource, Definition: `label_values(up{cluster=~"$cluster"}, node)`,
+			},
+		}
+
+		options, _, err := client.ResolveVariableOptionsWithTimeRange(
+			t.Context(), variables, grafana.TimeRange{From: "now-1h", To: "now"},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, `up{cluster=~"(c\\.1|c2)"}`, selector)
+		assert.Equal(t, []string{"n1"}, options["node"])
+		assert.Equal(t, saved, variables[0].Options, "the dashboard's own variables must not change")
+	}
+}
+
 func TestQueryVariableFailureIsReturned(t *testing.T) {
 	t.Parallel()
 

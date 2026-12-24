@@ -61,15 +61,24 @@ type App struct {
 
 // Navigation and lifecycle messages.
 type (
-	pushViewMsg           struct{ v view }
-	pushDrilldownViewMsg  struct{ v view }
+	pushViewMsg           struct{ from, v view }
+	pushDrilldownViewMsg  struct{ from, v view }
 	popViewMsg            struct{}
 	setTimeRangeMsg       struct{ timeRange grafana.TimeRange }
-	popAndSetTimeRangeMsg struct{ timeRange grafana.TimeRange }
-	popAndFilterMsg       struct{ hidden map[string]bool }
-	popAndSetVariablesMsg struct{ values map[string]string }
-	setVariablesMsg       struct{ values map[string]string }
-	variablesResolvedMsg  struct {
+	popAndSetTimeRangeMsg struct {
+		from      view
+		timeRange grafana.TimeRange
+	}
+	popAndFilterMsg struct {
+		from   view
+		hidden map[string]bool
+	}
+	popAndSetVariablesMsg struct {
+		from   view
+		values map[string]string
+	}
+	setVariablesMsg      struct{ values map[string]string }
+	variablesResolvedMsg struct {
 		requestedBy
 
 		options    map[string][]string
@@ -172,6 +181,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case dashboardRefreshMsg:
 		return a.handleDashboardRefresh(msg)
+	case panelRefreshMsg:
+		return a.handlePanelRefresh(msg)
 	case dashboardLoadedMsg:
 		return a.handleDashboardLoadedMsg(msg)
 	case viewResult:
@@ -190,9 +201,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case popViewMsg:
 		return a.handlePopView()
 	case popAndSetTimeRangeMsg:
-		return a.handlePopAndForward(setTimeRangeMsg(msg))
-	case popAndFilterMsg, popAndSetVariablesMsg:
-		return a.handlePopAndForwardDynamic(msg)
+		return a.handlePopAndForward(msg.from, setTimeRangeMsg{timeRange: msg.timeRange})
+	case popAndFilterMsg:
+		return a.handlePopAndForward(msg.from, msg)
+	case popAndSetVariablesMsg:
+		return a.handlePopAndForward(msg.from, setVariablesMsg{values: msg.values})
 	case setTimeRangeMsg:
 		return a.handleSetTimeRange(msg)
 	case errMsg:
@@ -223,6 +236,20 @@ func (a *App) handleDashboardRefresh(msg dashboardRefreshMsg) (tea.Model, tea.Cm
 	}
 }
 
+// handlePanelRefresh refreshes a panel that has its own timer while it is
+// visible. The timer of a closed panel ends here.
+func (a *App) handlePanelRefresh(msg panelRefreshMsg) (tea.Model, tea.Cmd) {
+	if !a.isOpen(msg.view) {
+		return a, nil
+	}
+	command := msg.view.scheduleRefresh()
+	if _, visible := a.refreshTarget(); visible == msg.view {
+		command = tea.Batch(msg.view.autoRefresh(), command)
+	}
+
+	return a, command
+}
+
 // refreshTarget returns the visible dashboard, or the visible panel with the
 // dashboard it was opened from.
 func (a *App) refreshTarget() (*dashboardView, *panelView) {
@@ -231,12 +258,7 @@ func (a *App) refreshTarget() (*dashboardView, *panelView) {
 		case *dashboardView:
 			return current, nil
 		case *panelView:
-			for _, candidate := range slices.Backward(a.views[:index]) {
-				if dashboard, ok := candidate.(*dashboardView); ok && dashboard.uid == current.uid {
-					return dashboard, current
-				}
-			}
-			return nil, current
+			return a.dashboardOf(current, index), current
 		case *dashboardListView:
 			return nil, nil
 		default:
@@ -245,6 +267,18 @@ func (a *App) refreshTarget() (*dashboardView, *panelView) {
 	}
 
 	return nil, nil
+}
+
+// dashboardOf returns the dashboard that a panel at a stack index was opened
+// from. A panel opened by a link may have none.
+func (a *App) dashboardOf(panel *panelView, index int) *dashboardView {
+	for _, candidate := range slices.Backward(a.views[:index]) {
+		if dashboard, ok := candidate.(*dashboardView); ok && dashboard.uid == panel.uid {
+			return dashboard
+		}
+	}
+
+	return nil
 }
 
 // deliverResult hands a result to the view that asked for it, even when a
@@ -264,19 +298,22 @@ func (a *App) isOpen(v view) bool { return slices.Contains(a.views, v) }
 func (a *App) handleDashboardLoadedMsg(msg dashboardLoadedMsg) (tea.Model, tea.Cmd) {
 	model, command := a.deliverResult(msg)
 	panel, ok := msg.view.(*panelView)
-	if !ok || !a.isOpen(panel) {
+	index := slices.Index(a.views, msg.view)
+	if !ok || index < 0 {
 		return model, command
 	}
 
-	// Only a direct panel link has an unloaded grid, which starts no timer itself.
-	for _, current := range a.views {
-		dashboard, isDashboard := current.(*dashboardView)
-		if !isDashboard || dashboard.uid != panel.uid || dashboard.dashboard != nil {
-			continue
-		}
-		if !dashboard.refreshSet {
-			dashboard.refresh = dashboardRefreshInterval(string(msg.dashboard.Refresh))
-		}
+	interval := a.refresh
+	if !a.refreshSet {
+		interval = dashboardRefreshInterval(string(msg.dashboard.Refresh))
+	}
+	switch dashboard := a.dashboardOf(panel, index); {
+	case dashboard == nil:
+		panel.refresh = interval
+		command = tea.Batch(command, panel.scheduleRefresh())
+	case dashboard.dashboard == nil:
+		// Below a direct panel link the grid is not loaded and starts no timer itself.
+		dashboard.refresh = interval
 		command = tea.Batch(command, dashboard.scheduleRefresh())
 	}
 
@@ -297,22 +334,18 @@ func (a *App) handleSetTimeRange(msg setTimeRangeMsg) (tea.Model, tea.Cmd) {
 	return a.delegateToActiveView(msg)
 }
 
-// handlePopAndForwardDynamic pops the top overlay and forwards a
-// message that may need type conversion.
-func (a *App) handlePopAndForwardDynamic(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if len(a.views) > 1 {
-		a.views = a.views[:len(a.views)-1]
-	}
-
-	if m, ok := msg.(popAndSetVariablesMsg); ok {
-		return a.delegateToActiveView(setVariablesMsg(m))
-	}
-
-	return a.delegateToActiveView(msg)
+// isStale reports whether a view was covered or closed before the message from
+// it was handled. Keys typed together all reach the same view, and once the
+// first has moved on, the others would act on the wrong one.
+func (a *App) isStale(from view) bool {
+	return from != nil && from != a.views[len(a.views)-1]
 }
 
 // handlePushView pushes a new view onto the stack.
 func (a *App) handlePushView(msg pushViewMsg, drilldown bool) (tea.Model, tea.Cmd) {
+	if a.isStale(msg.from) {
+		return a, nil
+	}
 	if pv, ok := msg.v.(*panelView); ok && !pv.preserveTimeRange && !drilldown {
 		pv.timeRange = a.timeRange
 	}
@@ -331,7 +364,10 @@ func (a *App) handlePushView(msg pushViewMsg, drilldown bool) (tea.Model, tea.Cm
 
 // handlePopAndForward pops the top overlay view and forwards the
 // given message to the now-active view underneath.
-func (a *App) handlePopAndForward(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (a *App) handlePopAndForward(from view, msg tea.Msg) (tea.Model, tea.Cmd) {
+	if a.isStale(from) {
+		return a, nil
+	}
 	if len(a.views) > 1 {
 		a.views = a.views[:len(a.views)-1]
 	}

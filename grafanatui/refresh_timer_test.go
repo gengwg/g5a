@@ -124,6 +124,44 @@ func TestOneRefreshTimerPerDashboard(t *testing.T) {
 	}
 }
 
+// A link can open one panel of a dashboard that is not open itself.
+func TestLinkedPanelRefreshes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		act  func(driver *appDriver)
+	}{
+		{name: "visible", act: func(*appDriver) {}},
+		{name: "below a picker", act: func(driver *appDriver) { driver.key("t") }},
+		{name: "after a drill-down and back", act: func(driver *appDriver) {
+			driver.push(newDashboardView(driver.app.client, "c"))
+			driver.key(keyEsc)
+		}},
+		{name: "second panel of the same dashboard", act: func(driver *appDriver) {
+			driver.push(newPanelView(driver.app.client, "b"))
+		}},
+		{name: "closed", act: func(driver *appDriver) { driver.key(keyEsc) }}, // Only the grid below.
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				defer time.Sleep(2 * testRefreshInterval)
+				driver := newAppDriver(t, Options{})
+				driver.push(newPanelView(driver.app.client, "b"))
+				test.act(driver)
+				driver.pump(testRefreshInterval)
+				driver.results = 0
+				driver.pump(4 * testRefreshInterval)
+				if driver.results != 4 {
+					t.Errorf("visible panel was queried %d times in 4 intervals", driver.results)
+				}
+			})
+		})
+	}
+}
+
 // appDriver runs an App the way Bubble Tea does, on a synctest clock.
 type appDriver struct {
 	app      *App

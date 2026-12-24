@@ -25,10 +25,11 @@ const failedVariableDashboard = `{"dashboard":{"title":"Fleet",
 			"datasource":{"type":"prometheus","uid":"prom1"},"targets":[{"refId":"A","expr":"up"}]}
 	]}}`
 
-// failedVariableServer rejects the variable's datasource until it is repaired.
+// failedVariableServer rejects the datasource "deleted" until it is repaired.
 type failedVariableServer struct {
 	dashboard string
 	repaired  atomic.Bool
+	selector  atomic.Value // of the last query to another datasource
 }
 
 func (s *failedVariableServer) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -42,7 +43,9 @@ func (s *failedVariableServer) RoundTrip(request *http.Request) (*http.Response,
 		body = s.dashboard
 	case strings.HasPrefix(request.URL.Path, "/api/datasources/proxy/"):
 		body = `{"status":"success","data":["n1","n2"]}`
-		if !s.repaired.Load() {
+		if !strings.Contains(request.URL.Path, "/uid/deleted/") {
+			s.selector.Store(request.URL.Query().Get("match[]"))
+		} else if !s.repaired.Load() {
 			status, body = http.StatusNotFound, `{}`
 		}
 	}
@@ -121,11 +124,19 @@ func TestFailedVariableOnlyAffectsItsPanels(t *testing.T) {
 func TestFailedVariableKeepsRepeatedPanel(t *testing.T) {
 	t.Parallel()
 
-	view, _ := newFailedVariableDashboard(t, strings.Replace(
-		failedVariableDashboard, `"current":{"text":"n1","value":["n1"]}`, `"current":{"text":"All","value":["$__all"]}`, 1,
-	))
-	if len(view.instances) != 3 {
-		t.Errorf("got %d panels, want the repeated one kept: %v", len(view.instances), view.err)
+	const allowAll, saved = `"multi":true,"includeAll":true`, `"current":{"text":"n1","value":["n1"]}`
+	for _, replacements := range [][]string{
+		{saved, `"current":{"text":"All","value":["$__all"]}`},
+		{saved, `"current":{}`, allowAll, `"multi":true`},
+	} {
+		view, _ := newFailedVariableDashboard(t, strings.NewReplacer(replacements...).Replace(failedVariableDashboard))
+		if len(view.instances) != 3 {
+			t.Fatalf("%v: got %d panels, want the repeated one kept: %v", replacements, len(view.instances), view.err)
+		}
+		repeated := view.results[view.instances[2].Key]
+		if repeated == nil || len(repeated.Warnings) == 0 {
+			t.Errorf("%v: repeated panel does not show why its variable failed", replacements)
+		}
 	}
 }
 
@@ -214,5 +225,28 @@ func TestManualRefreshRetriesFailedDatasourceList(t *testing.T) {
 	settle(view, command)
 	if view.err != nil || view.variableValues["datasource"] != "prom1" {
 		t.Errorf("manual refresh did not retry: error=%v values=%v", view.err, view.variableValues)
+	}
+}
+
+// While a reload of a variable set to All fails, variables that depend on it
+// must keep using the options loaded earlier.
+func TestDependentVariableSurvivesFailedReload(t *testing.T) {
+	t.Parallel()
+
+	const all = `"refresh":2,"multi":true,"includeAll":true,"current":{"text":"All","value":["$__all"]}`
+	view, server := newFailedVariableDashboard(t, `{"dashboard":{"title":"Fleet","templating":{"list":[
+		{"name":"cluster","type":"query","datasource":{"type":"prometheus","uid":"deleted"},
+			"definition":"label_values(up, cluster)",`+all+`},
+		{"name":"node","type":"query","datasource":{"type":"prometheus","uid":"prom1"},
+			"definition":"label_values(up{cluster=~\"$cluster\"}, node)",`+all+`}
+	]},"panels":[]}}`)
+	server.repaired.Store(true)
+	settle(view, view.resolveVariables())
+	server.repaired.Store(false)
+	for range 2 {
+		settle(view, view.resolveVariables())
+		if got := server.selector.Load(); got != `up{cluster=~"(n1|n2)"}` {
+			t.Errorf("dependent variable queried %v, want the earlier options", got)
+		}
 	}
 }

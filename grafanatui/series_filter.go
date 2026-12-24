@@ -169,7 +169,7 @@ func (s *seriesFilterView) applyFilter() tea.Cmd {
 	}
 
 	return func() tea.Msg {
-		return popAndFilterMsg{hidden: cleaned}
+		return popAndFilterMsg{from: s, hidden: cleaned}
 	}
 }
 

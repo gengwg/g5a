@@ -19,7 +19,12 @@ func TestKeysTypedTogether(t *testing.T) {
 		keys []string
 		want []string // the open views
 	}{
+		{keys: []string{keyEnter, "v"}, want: []string{"list", "grid", "panel"}},
+		{keys: []string{keyEnter, "t"}, want: []string{"list", "grid", "panel"}},
+		{keys: []string{keyEnter, keyEnter}, want: []string{"list", "grid", "panel"}},
+		{keys: []string{"v", keyEnter}, want: []string{"list", "grid", "variables"}},
 		{keys: []string{keyEnter, keyEsc}, want: []string{"list", "grid"}},
+		{keys: []string{keyEsc, keyEnter}, want: []string{"list"}},
 	}
 	for _, test := range tests {
 		t.Run(fmt.Sprint(test.keys), func(t *testing.T) {
@@ -44,6 +49,28 @@ func TestKeysTypedTogether(t *testing.T) {
 				driver.pump(3 * testRefreshInterval)
 				if driver.results < 2 {
 					t.Errorf("grid was queried %d times in 3 intervals after closing", driver.results)
+				}
+			})
+		})
+	}
+}
+
+// Both keys are for the picker. The second one must not act on the view below,
+// here a grid that is loaded only when the panel above it closes.
+func TestKeysTypedTogetherInPicker(t *testing.T) {
+	t.Parallel()
+
+	for picker, key := range map[string]string{"v": keyEsc, "t": keyEnter} {
+		t.Run(picker, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				defer time.Sleep(2 * testRefreshInterval)
+				driver := newAppDriver(t, Options{InitialPanelID: 1})
+				driver.key(picker)
+				driver.together(key, key)
+				driver.pump(time.Second)
+				if got := openViews(driver.app); fmt.Sprint(got) != "[list grid panel]" {
+					t.Errorf("open views = %v, want the panel", got)
 				}
 			})
 		})
