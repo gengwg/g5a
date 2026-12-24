@@ -258,7 +258,7 @@ func (p *panelView) resolveVariablesWithChanges(changedVariables map[string]bool
 	p.variableGeneration++
 	generation := p.variableGeneration
 	client := p.client
-	variables := p.dashboard.Templating.List
+	variables := withResolvedVariableOptions(p.dashboard.Templating.List, p.variableOptions)
 	timeRange := p.timeRange
 	selections := p.variableValues
 	if selections == nil {

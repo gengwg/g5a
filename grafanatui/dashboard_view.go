@@ -331,7 +331,7 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 	d.variableGeneration++
 	generation := d.variableGeneration
 	client := d.client
-	variables := d.dashboard.Templating.List
+	variables := withResolvedVariableOptions(d.dashboard.Templating.List, d.variableOptions)
 	timeRange := d.timeRange
 	selections := cloneVariableValues(d.variableValues)
 	if selections == nil {

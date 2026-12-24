@@ -141,14 +141,11 @@ func (c *Client) resolveVariableOptions(
 	defaults := make(map[string]string, len(variables))
 	failed := make(VariablesError)
 	var datasources []datasourceInfo
+	variables = slices.Clone(variables) // All means the options resolved here, not the saved ones
 
-	for _, variable := range variables {
+	for index, variable := range variables {
 		var opts []string
-		current := resolveCurrentValue(variable)
-		if selected, ok := selections[variable.Name]; ok && selected != "" {
-			current = selected
-		}
-		current = normalizeIntervalAutoSelection(variable, current)
+		current := currentSelection(variable, selections)
 
 		switch variable.Type {
 		case variableTypeCustom, "constant":
@@ -182,6 +179,7 @@ func (c *Client) resolveVariableOptions(
 
 		options[variable.Name] = opts
 		defaults[variable.Name] = defaultVariableSelection(variable, opts, current)
+		variables[index].Options = optionsFromValues(opts)
 	}
 
 	if len(failed) > 0 {
@@ -214,6 +212,24 @@ func (c *Client) queryVariableOptions(
 	}
 
 	return c.fetchQueryVariableOptions(ctx, variable, variables, resolved, timeRange)
+}
+
+func currentSelection(variable TemplateVariable, selections map[string]string) string {
+	current := selections[variable.Name]
+	if current == "" {
+		current = resolveCurrentValue(variable)
+	}
+
+	return normalizeIntervalAutoSelection(variable, current)
+}
+
+func optionsFromValues(values []string) []TemplateVariableOption {
+	options := make([]TemplateVariableOption, 0, len(values))
+	for _, value := range values {
+		options = append(options, TemplateVariableOption{Text: value, Value: value, Selected: false})
+	}
+
+	return options
 }
 
 func invalidateDependentVariable(
