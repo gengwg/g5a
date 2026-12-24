@@ -74,6 +74,7 @@ type (
 
 		options    map[string][]string
 		defaults   map[string]string
+		failed     grafana.VariablesError
 		generation int
 	}
 	variablesResolveErrorMsg struct {

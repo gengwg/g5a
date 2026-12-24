@@ -106,7 +106,9 @@ func (c *Client) ResolveVariableOptionsWithState(
 }
 
 // ResolveVariableOptionsWithChanges re-fetches query variables that depend on
-// changed selections, directly or through an earlier query variable.
+// changed selections, directly or through an earlier query variable. If some
+// query variables fail, it returns the other results with a [VariablesError].
+// Leave a failed variable out of previousOptions to fetch it again.
 func (c *Client) ResolveVariableOptionsWithChanges(
 	ctx context.Context,
 	variables []TemplateVariable,
@@ -136,6 +138,7 @@ func (c *Client) resolveVariableOptions(
 	invalidated := maps.Clone(changedVariables)
 	options := make(map[string][]string, len(variables))
 	defaults := make(map[string]string, len(variables))
+	failed := make(VariablesError)
 	var datasources []datasourceInfo
 
 	for _, variable := range variables {
@@ -160,26 +163,13 @@ func (c *Client) resolveVariableOptions(
 		case variableTypeInterval:
 			opts = intervalVariableOptions(variable)
 		case "query":
-			dependsOnChange := invalidateDependentVariable(variable, variables, defaults, invalidated)
-			if !dependsOnChange && !shouldFetchQueryVariable(variable, initialLoad) {
-				if previous, ok := previousOptions[variable.Name]; ok {
-					opts = append([]string(nil), previous...)
-					break
-				}
-				if len(variable.Options) > 0 {
-					opts = parseCustomVariableOptions(variable)
-					break
-				}
-			}
-			fetched, err := c.fetchQueryVariableOptions(
-				ctx,
-				variable,
-				variables,
-				defaults,
-				timeRange,
+			fetched, err := c.queryVariableOptions(
+				ctx, variable, variables, defaults, timeRange, initialLoad, previousOptions, invalidated,
 			)
 			if err != nil {
-				return nil, nil, fmt.Errorf("resolving variable %s: %w", variable.Name, err)
+				failed[variable.Name] = err
+				defaults[variable.Name] = defaultVariableSelection(variable, nil, current)
+				continue
 			}
 			opts = fetched
 		default:
@@ -190,7 +180,36 @@ func (c *Client) resolveVariableOptions(
 		defaults[variable.Name] = defaultVariableSelection(variable, opts, current)
 	}
 
+	if len(failed) > 0 {
+		return options, defaults, failed
+	}
+
 	return options, defaults, nil
+}
+
+// queryVariableOptions returns the known options of a query variable, or fetches
+// them when they are due, depend on a change, or could not be fetched before.
+func (c *Client) queryVariableOptions(
+	ctx context.Context,
+	variable TemplateVariable,
+	variables []TemplateVariable,
+	resolved map[string]string,
+	timeRange TimeRange,
+	initialLoad bool,
+	previousOptions map[string][]string,
+	changed map[string]bool,
+) ([]string, error) {
+	dependsOnChange := invalidateDependentVariable(variable, variables, resolved, changed)
+	if !dependsOnChange && !shouldFetchQueryVariable(variable, initialLoad) {
+		if previous, ok := previousOptions[variable.Name]; ok {
+			return append([]string(nil), previous...), nil
+		}
+		if previousOptions == nil && len(variable.Options) > 0 {
+			return parseCustomVariableOptions(variable), nil
+		}
+	}
+
+	return c.fetchQueryVariableOptions(ctx, variable, variables, resolved, timeRange)
 }
 
 func invalidateDependentVariable(
@@ -226,18 +245,18 @@ func queryVariableDependsOn(
 		}
 	}
 	if variable.Datasource != nil &&
-		(textReferencesChangedVariable(variable.Datasource.UID, changed) ||
-			textReferencesChangedVariable(variable.Datasource.Type, changed)) {
+		(textReferencesVariable(variable.Datasource.UID, changed) ||
+			textReferencesVariable(variable.Datasource.Type, changed)) {
 		return true
 	}
 
-	return textReferencesChangedVariable(variable.Definition+"\n"+string(variable.Query)+"\n"+variable.Regex, changed)
+	return textReferencesVariable(variable.Definition+"\n"+string(variable.Query)+"\n"+variable.Regex, changed)
 }
 
-func textReferencesChangedVariable(text string, changed map[string]bool) bool {
+func textReferencesVariable(text string, names map[string]bool) bool {
 	for _, match := range variablePattern.FindAllString(text, -1) {
 		name, _ := variableReference(match)
-		if changed[name] {
+		if names[name] {
 			return true
 		}
 	}

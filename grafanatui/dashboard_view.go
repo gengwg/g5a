@@ -69,6 +69,7 @@ type dashboardView struct {
 	variableValues    map[string]string
 	initialVariables  map[string]string
 	variableOptions   map[string][]string
+	variableErrors    grafana.VariablesError
 	timeRange         grafana.TimeRange
 	preserveTimeRange bool
 	refresh           time.Duration
@@ -223,7 +224,9 @@ func (d *dashboardView) handleVariablesResolved(
 	if msg.generation != d.variableGeneration {
 		return d, nil
 	}
+	restoreOptions(msg.options, d.variableOptions, msg.failed)
 	d.variableOptions = msg.options
+	d.variableErrors = msg.failed
 	d.variableValues = msg.defaults
 	d.initialVariables = nil
 	d.err = nil
@@ -272,7 +275,7 @@ func (d *dashboardView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 		}
 		return d, func() tea.Msg { return popViewMsg{} }
 	case "r":
-		return d, d.refreshAndSchedule()
+		return d, d.manualRefresh()
 	case "t":
 		return d, func() tea.Msg {
 			return pushViewMsg{v: newTimeRangePickerView(d.timeRange)}
@@ -333,7 +336,7 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 	if selections == nil {
 		selections = cloneVariableValues(d.initialVariables)
 	}
-	previousOptions := cloneVariableOptions(d.variableOptions)
+	previousOptions := optionsToKeep(d.variableOptions, d.variableErrors)
 
 	return func() tea.Msg {
 		options, defaults, err := client.ResolveVariableOptionsWithChanges(
@@ -345,12 +348,13 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 			previousOptions,
 			changedVariables,
 		)
-		if err != nil {
+		var failed grafana.VariablesError
+		if err != nil && !errors.As(err, &failed) {
 			return variablesResolveErrorMsg{requestedBy: requestedBy{d}, err: err, generation: generation}
 		}
 
 		return variablesResolvedMsg{
-			requestedBy: requestedBy{d}, options: options, defaults: defaults, generation: generation,
+			requestedBy: requestedBy{d}, options: options, defaults: defaults, failed: failed, generation: generation,
 		}
 	}
 }
@@ -387,6 +391,16 @@ func (d *dashboardView) expandPanels() {
 	d.bodyCache = make(map[string]panelBodyCache)
 	d.selected = min(d.selected, max(len(d.instances)-1, 0))
 	d.scroll = 0
+}
+
+// manualRefresh restarts every query, and first retries failed variables.
+func (d *dashboardView) manualRefresh() tea.Cmd {
+	if d.err == nil && len(d.variableErrors) == 0 {
+		return d.refreshAndSchedule()
+	}
+	d.invalidatePanelQueries()
+
+	return d.resolveVariables()
 }
 
 func (d *dashboardView) refreshAndSchedule() tea.Cmd {
@@ -458,6 +472,7 @@ func (d *dashboardView) fetchPanel(
 	timeRange := d.timeRange
 	variables := d.dashboard.Templating.List
 	variableOptions := d.variableOptions
+	variableErrors := d.variableErrors
 	allPanels := grafana.FlattenPanels(d.dashboard.Panels)
 
 	return func() tea.Msg {
@@ -484,6 +499,7 @@ func (d *dashboardView) fetchPanel(
 			instance.Variables,
 			variableOptions,
 			allPanels,
+			variableErrors,
 		)
 		if err != nil {
 			return dashboardPanelErrorMsg{
@@ -710,6 +726,9 @@ func (d *dashboardView) renderPanelBody(
 func (d *dashboardView) Title() string {
 	if d.dashboard == nil {
 		return "Loading..."
+	}
+	if len(d.variableErrors) > 0 {
+		return d.dashboard.Title + " (failed variables: " + strings.Join(d.variableErrors.Names(), ", ") + ")"
 	}
 
 	return d.dashboard.Title

@@ -91,7 +91,7 @@ func expandPanelRepeats(
 		if selected == "" {
 			selected = resolveCurrentValue(variable)
 		}
-		values := RepeatValues(variable, options[variable.Name], selected)
+		values := RepeatValues(variable, repeatOptions(variable, options), selected)
 		perRow := repeatPerRow(panel, len(values))
 		rows := 0
 		if perRow > 0 {
@@ -331,7 +331,7 @@ func rowRepeatValues(
 		selected = resolveCurrentValue(variable)
 	}
 
-	return RepeatValues(variable, options[variable.Name], selected), variable, true
+	return RepeatValues(variable, repeatOptions(variable, options), selected), variable, true
 }
 
 func expandedGroupHeight(group panelExpansionGroup, instances []PanelInstance) int {
@@ -352,6 +352,19 @@ func withoutAllToken(options []string) []string {
 	}
 
 	return values
+}
+
+// repeatOptions returns the options to repeat for. A variable that failed to
+// resolve has none; without saved ones, a single empty value keeps the panel.
+func repeatOptions(variable TemplateVariable, options map[string][]string) []string {
+	if resolved, ok := options[variable.Name]; ok {
+		return resolved
+	}
+	if saved := realVariableOptions(variable); len(saved) > 0 {
+		return saved
+	}
+
+	return []string{""}
 }
 
 // RepeatValues returns the concrete values for a repeated panel variable.

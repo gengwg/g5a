@@ -2,6 +2,7 @@ package grafanatui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -55,6 +56,7 @@ type panelView struct {
 	hiddenSeries              map[string]bool
 	variableValues            map[string]string
 	variableOptions           map[string][]string
+	variableErrors            grafana.VariablesError
 	initialPanelID            int // if >0, jump to this panel after loading
 	initialVariables          map[string]string
 	preserveTimeRange         bool
@@ -218,7 +220,9 @@ func (p *panelView) handleVariablesResolved(
 	if msg.generation != p.variableGeneration {
 		return p, nil
 	}
+	restoreOptions(msg.options, p.variableOptions, msg.failed)
 	p.variableOptions = msg.options
+	p.variableErrors = msg.failed
 	p.variableValues = msg.defaults
 	p.variablesReady = true
 	p.variableResolutionPending = false
@@ -261,7 +265,7 @@ func (p *panelView) resolveVariablesWithChanges(changedVariables map[string]bool
 		selections = p.initialVariables
 	}
 	selections = cloneVariableValues(selections)
-	previousOptions := cloneVariableOptions(p.variableOptions)
+	previousOptions := optionsToKeep(p.variableOptions, p.variableErrors)
 
 	return func() tea.Msg {
 		options, defaults, err := client.ResolveVariableOptionsWithChanges(
@@ -273,12 +277,13 @@ func (p *panelView) resolveVariablesWithChanges(changedVariables map[string]bool
 			previousOptions,
 			changedVariables,
 		)
-		if err != nil {
+		var failed grafana.VariablesError
+		if err != nil && !errors.As(err, &failed) {
 			return variablesResolveErrorMsg{requestedBy: requestedBy{p}, err: err, generation: generation}
 		}
 
 		return variablesResolvedMsg{
-			requestedBy: requestedBy{p}, options: options, defaults: defaults, generation: generation,
+			requestedBy: requestedBy{p}, options: options, defaults: defaults, failed: failed, generation: generation,
 		}
 	}
 }
@@ -335,7 +340,7 @@ func (p *panelView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 	case "f":
 		return p.openSeriesFilter()
 	case "r":
-		return p, p.fetchPanelData()
+		return p, p.manualRefresh()
 	case "o":
 		return p.openSourcePanel()
 	case "d":
@@ -554,6 +559,17 @@ func (p *panelView) autoRefresh() tea.Cmd {
 	return p.fetchPanelData()
 }
 
+// manualRefresh reloads the panel, and first retries failed variables.
+func (p *panelView) manualRefresh() tea.Cmd {
+	if len(p.variableErrors) == 0 {
+		return p.fetchPanelData()
+	}
+	p.invalidatePanelQuery()
+	p.loading = true
+
+	return p.resolveVariables()
+}
+
 // fetchPanelData returns a command to load the current panel's data.
 func (p *panelView) fetchPanelData() tea.Cmd {
 	if len(p.panels) == 0 || !p.variablesReady {
@@ -567,6 +583,7 @@ func (p *panelView) fetchPanelData() tea.Cmd {
 	variables := p.dashboard.Templating.List
 	variableOverrides := p.variableValues
 	variableOptions := p.variableOptions
+	variableErrors := p.variableErrors
 	width := p.width
 
 	if width <= 0 {
@@ -582,7 +599,7 @@ func (p *panelView) fetchPanelData() tea.Cmd {
 	return func() tea.Msg {
 		result, err := queryPanelData(
 			ctx, client, p.uid, panel, timeRange, width,
-			variables, variableOverrides, variableOptions, allPanels,
+			variables, variableOverrides, variableOptions, allPanels, variableErrors,
 		)
 		if err != nil {
 			return panelErrorMsg{requestedBy: requestedBy{p}, err: err, generation: generation}

@@ -111,4 +111,5 @@ Grafana's complete field-override matcher set, color schemes, and every visualiz
 - Bounded panel-query concurrency. An automatic refresh skips panels whose query is still running; a manual refresh and variable or time changes cancel and restart them.
 - Stale responses cannot overwrite newer variable/time selections.
 - One failed panel does not clear other panels.
+- A query variable that cannot be resolved keeps its saved selection. Panels that use it show the reason, the breadcrumb names the variable, and `r` tries it again. Other panels are not affected.
 - Unsupported features are shown as warnings or placeholders, never silently treated as healthy values.
