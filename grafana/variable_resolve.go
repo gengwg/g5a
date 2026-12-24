@@ -326,8 +326,12 @@ func resolveDatasourceSelection(
 ) string {
 	for _, reference := range []string{current, savedText} {
 		for _, datasource := range datasources {
-			if reference == datasource.UID || reference == datasource.Name ||
-				(reference == defaultDatasourceName && datasource.IsDefault) {
+			if datasource.IsDefault && reference == defaultDatasourceName {
+				return datasource.UID
+			}
+		}
+		for _, datasource := range datasources {
+			if reference == datasource.UID || reference == datasource.Name {
 				return datasource.UID
 			}
 		}

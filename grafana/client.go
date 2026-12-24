@@ -517,15 +517,19 @@ func (c *Client) populateDatasourceCache(ctx context.Context) {
 		c.dsTypeCache = make(map[string]string)
 	}
 	c.dsResolved = true
+	defaultUID := ""
 	for _, ds := range datasources {
 		c.dsCache[ds.Name] = ds.UID
 		c.dsCache[ds.UID] = ds.UID
 		if ds.IsDefault {
-			c.dsCache[defaultDatasourceName] = ds.UID
+			defaultUID = ds.UID
 		}
 		if _, exists := c.dsTypeCache[ds.Type]; !exists || ds.IsDefault {
 			c.dsTypeCache[ds.Type] = ds.UID
 		}
+	}
+	if defaultUID != "" { // after the names: one of them may be "default"
+		c.dsCache[defaultDatasourceName] = defaultUID
 	}
 }
 

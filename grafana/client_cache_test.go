@@ -37,6 +37,38 @@ func TestResolveDatasourceUIDCachesEmptyList(t *testing.T) {
 	}
 }
 
+func TestResolveDatasourceUIDDefaultIsNotShadowedByName(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"uid":"main","name":"Main","type":"prometheus","isDefault":true},
+			{"uid":"other","name":"default","type":"prometheus"}
+		]`))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := client.ResolveDatasourceUID(t.Context(), "default", ""); got != "main" {
+		t.Errorf("resolved UID = %q, want the default datasource", got)
+	}
+}
+
+func TestSavedDefaultDatasourceIsNotShadowedByName(t *testing.T) {
+	t.Parallel()
+
+	datasources := []datasourceInfo{
+		{UID: "other", Name: "default"},
+		{UID: "main", Name: "Main", IsDefault: true},
+	}
+	if got := resolveDatasourceSelection(datasources, "default", "default"); got != "main" {
+		t.Errorf("selected UID = %q, want the default datasource", got)
+	}
+}
+
 func TestResolveDatasourceUIDCoalescesConcurrentFetch(t *testing.T) {
 	t.Parallel()
 
