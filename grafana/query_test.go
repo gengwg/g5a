@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,6 +230,61 @@ func TestQueryPanel_DatasourceReference(t *testing.T) {
 				t.Errorf("queried datasource %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// A comma separates the values of a variable, never the parts of a name.
+func TestDatasourceNameWithCommaIsNotCut(t *testing.T) {
+	t.Parallel()
+
+	var queried []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/datasources" {
+			_, _ = w.Write([]byte(`[
+				{"uid":"main","name":"Prometheus","type":"prometheus"},
+				{"uid":"eu","name":"Prometheus, EU","type":"prometheus"}
+			]`))
+			return
+		}
+		if uid, ok := strings.CutPrefix(r.URL.Path, "/api/datasources/proxy/uid/"); ok {
+			queried = append(queried, strings.Split(uid, "/")[0])
+			_, _ = w.Write([]byte(`{"status":"success","data":["n1"]}`))
+			return
+		}
+		var request struct {
+			Queries []struct {
+				Datasource grafana.DatasourceRef `json:"datasource"`
+			} `json:"queries"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		queried = append(queried, request.Queries[0].Datasource.UID)
+		_, _ = w.Write([]byte(`{"results":{}}`))
+	}))
+	defer server.Close()
+	client, err := grafana.NewClient(server.URL, grafana.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	named := &grafana.DatasourceRef{UID: "Prometheus, EU"}
+	timeRange := grafana.TimeRange{From: "now-1h", To: "now"}
+	_, err = client.QueryPanel(t.Context(), grafana.Panel{
+		ID: 1, Type: "stat", Datasource: named,
+		Targets: []grafana.Target{mustUnmarshalTarget(t, `{"refId":"A","expr":"up"}`)},
+	}, timeRange, 100, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = client.ResolveVariableOptionsWithTimeRange(t.Context(), []grafana.TemplateVariable{{
+		Name: "node", Type: "query", Datasource: named, Definition: "label_values(up, instance)",
+	}}, timeRange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"eu", "eu"}; !slices.Equal(queried, want) {
+		t.Errorf("queried datasources %v, want %v", queried, want)
 	}
 }
 

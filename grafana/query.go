@@ -298,9 +298,7 @@ func resolveDatasourceVariables(
 	variables []TemplateVariable,
 	overrides map[string]string,
 ) string {
-	first, _, _ := strings.Cut(resolveVariables(uid, variables, overrides, "raw", 0), ",")
-
-	return first
+	return resolveVariables(uid, variables, overrides, formatFirst, 0)
 }
 
 //nolint:cyclop // raw target normalization includes datasource, interval, and presentation options

@@ -13,6 +13,7 @@ const grafanaAllToken = "$__all"
 // the text is used; an empty format is a regex alternation without quoting.
 const (
 	formatExpression = "expression" // inside a quoted PromQL or LogQL string
+	formatFirst      = "first"      // datasource references: only the first value
 	formatGlob       = "glob"       // Grafana's general default: a or {a,b}
 	formatHTML       = "html"       // text panel content: a, b
 	formatText       = "text"       // titles: a + b, or All
@@ -129,6 +130,8 @@ func formatValues(variable TemplateVariable, values []string, format string) str
 		return strings.Join(parts, "&")
 	case valueConditionRegex:
 		return regexValues(values)
+	case formatFirst:
+		return values[0]
 	case formatText:
 		return strings.Join(values, " + ")
 	case formatHTML:
