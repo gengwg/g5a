@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
@@ -38,6 +39,7 @@ type (
 		generation int
 	}
 	browserErrorMsg struct{ err error }
+	panelRefreshMsg struct{ view *panelView }
 )
 
 // panelView shows one panel at a time with navigation.
@@ -65,6 +67,7 @@ type panelView struct {
 	variablesReady            bool
 	variableResolutionPending bool
 	cancel                    context.CancelFunc
+	refresh                   time.Duration // set only when no open dashboard refreshes the panel
 	openURL                   func(string) error
 	linkAreas                 []panelLinkArea
 }
@@ -554,6 +557,14 @@ func (p *panelView) autoRefresh() tea.Cmd {
 	}
 
 	return p.fetchPanelData()
+}
+
+func (p *panelView) scheduleRefresh() tea.Cmd {
+	if p.refresh <= 0 {
+		return nil
+	}
+
+	return tea.Tick(p.refresh, func(time.Time) tea.Msg { return panelRefreshMsg{view: p} })
 }
 
 // manualRefresh reloads the panel, and first retries failed variables.
