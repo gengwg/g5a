@@ -17,7 +17,8 @@ func JoinSelection(values []string) string {
 	return strings.Join(encoded, ",")
 }
 
-// SplitSelection returns the values of a selection.
+// SplitSelection returns the values of a selection, without surrounding spaces,
+// because a list typed into a link may have them.
 func SplitSelection(selection string) []string {
 	values := splitVariableValues(selection)
 	for index := range values {
