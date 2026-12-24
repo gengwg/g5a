@@ -161,9 +161,36 @@ func TestAppRefreshReachesPanelBelowOverlay(t *testing.T) {
 	if dashboard.generation != 2 || panel.generation != 5 {
 		t.Error("refresh did not reach the panel below its overlay")
 	}
-	_, _ = app.Update(panelDataMsg{generation: 5, result: numericResult(42)})
+	_, _ = app.Update(panelDataMsg{view: panel, generation: 5, result: numericResult(42)})
 	if panel.data == nil || panel.loading {
 		t.Error("overlay discarded the panel result or left the panel loading")
+	}
+}
+
+// A dropped result would leave the covered view loading, and it would then
+// never refresh again.
+func TestAppDeliversResultsToCoveredViews(t *testing.T) {
+	t.Parallel()
+
+	app, dashboard, panel := newRefreshTestStack()
+	dashboard.loading["grid"] = true
+	panel.loading = true
+	drilldown := newDashboardView(nil, "other")
+	drilldown.generation = dashboard.generation
+	app.views = append(app.views, drilldown)
+
+	_, _ = app.Update(dashboardPanelDataMsg{
+		view: dashboard, key: "grid", generation: dashboard.generation, result: numericResult(1),
+	})
+	_, _ = app.Update(panelErrorMsg{view: panel, generation: panel.generation, err: errors.New("query failed")})
+	if dashboard.loading["grid"] || dashboard.results["grid"] == nil {
+		t.Error("covered dashboard is still loading")
+	}
+	if panel.loading || panel.err == nil {
+		t.Error("covered panel is still loading")
+	}
+	if len(drilldown.results) != 0 {
+		t.Error("drill-down received another dashboard's result")
 	}
 }
 
@@ -210,8 +237,8 @@ func TestAppDashboardRefreshWorksAfterPanelReturn(t *testing.T) {
 	_, _ = app.handleDashboardRefresh(dashboardRefreshMsg{generation: 2})
 	app.views = app.views[:1]
 	_, _ = app.handleDashboardRefresh(dashboardRefreshMsg{generation: 2})
-	if dashboard.generation != 3 || !dashboardCanceled || !dashboard.loading["grid"] {
-		t.Error("visible dashboard did not resume normal refresh")
+	if dashboard.generation != 2 || dashboardCanceled || !dashboard.loading["grid"] {
+		t.Error("visible dashboard did not resume automatic refresh")
 	}
 	if panel.generation != 5 {
 		t.Error("hidden panel refreshed after returning to the grid")

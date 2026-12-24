@@ -161,12 +161,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.handleDashboardRefresh(msg)
 	case dashboardLoadedMsg:
 		return a.handleDashboardLoadedMsg(msg)
-	case panelDataMsg, panelErrorMsg:
-		return a.handlePanelResult(msg)
+	case panelDataMsg, panelErrorMsg, dashboardPanelDataMsg, dashboardPanelErrorMsg:
+		return a.deliverResult(msg)
 	case variablesResolvedMsg, variablesResolveErrorMsg:
 		return a.handleVariablesResolution(msg)
-	case dashboardPanelDataMsg, dashboardPanelErrorMsg:
-		return a.handleDashboardPanelResult(msg)
 	case tea.KeyMsg:
 		return a.handleKeyMsg(msg)
 	case tea.MouseMsg:
@@ -243,12 +241,24 @@ func (a *App) refreshTarget() (*dashboardView, *panelView) {
 	return nil, nil
 }
 
-func (a *App) handlePanelResult(msg tea.Msg) (tea.Model, tea.Cmd) {
-	_, panel := a.refreshTarget()
-	if panel == nil {
+// deliverResult hands a query result to the view that asked for it, even when a
+// drill-down covers it. A lost result would leave the panel loading, and
+// automatic refreshes skip loading panels.
+func (a *App) deliverResult(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var requester view
+	switch msg := msg.(type) {
+	case panelDataMsg:
+		requester = msg.view
+	case panelErrorMsg:
+		requester = msg.view
+	case dashboardPanelDataMsg:
+		requester = msg.view
+	case dashboardPanelErrorMsg:
+		requester = msg.view
+	default:
 		return a, nil
 	}
-	_, command := panel.Update(msg)
+	_, command := requester.Update(msg)
 
 	return a, command
 }
@@ -267,16 +277,6 @@ func (a *App) handleVariablesResolution(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return a, nil
-}
-
-func (a *App) handleDashboardPanelResult(msg tea.Msg) (tea.Model, tea.Cmd) {
-	dashboard, _ := a.refreshTarget()
-	if dashboard == nil {
-		return a, nil
-	}
-	_, command := dashboard.Update(msg)
-
-	return a, command
 }
 
 func (a *App) handleDashboardLoadedMsg(msg dashboardLoadedMsg) (tea.Model, tea.Cmd) {

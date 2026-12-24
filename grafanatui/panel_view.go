@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,10 +21,12 @@ const (
 type (
 	dashboardLoadedMsg struct{ dashboard *grafana.Dashboard }
 	panelDataMsg       struct {
+		view       *panelView // requester
 		result     *grafana.QueryResult
 		generation int
 	}
 	panelErrorMsg struct {
+		view       *panelView // requester
 		err        error
 		generation int
 	}
@@ -128,6 +129,7 @@ func (p *panelView) handlePanelResult(msg tea.Msg) (view, tea.Cmd) {
 			return p, nil
 		}
 		p.data = msg.result
+		p.err = nil
 	case panelErrorMsg:
 		if msg.generation != p.generation {
 			return p, nil
@@ -514,7 +516,7 @@ func (p *panelView) fetchDashboard() tea.Cmd {
 			contextBackground(), uid,
 		)
 		if err != nil {
-			return panelErrorMsg{err: err, generation: 0}
+			return panelErrorMsg{view: p, err: err, generation: 0}
 		}
 
 		return dashboardLoadedMsg{dashboard: dashboard}
@@ -528,7 +530,7 @@ func (p *panelView) invalidatePanelQuery() {
 	p.generation++
 }
 
-// fetchPanelData returns a command to load the current panel's data.
+// autoRefresh reloads the panel unless its previous query is still running.
 func (p *panelView) autoRefresh() tea.Cmd {
 	if len(p.panels) == 0 || p.variableResolutionPending {
 		return nil
@@ -539,10 +541,14 @@ func (p *panelView) autoRefresh() tea.Cmd {
 
 		return p.resolveVariables()
 	}
+	if p.loading {
+		return nil
+	}
 
 	return p.fetchPanelData()
 }
 
+// fetchPanelData returns a command to load the current panel's data.
 func (p *panelView) fetchPanelData() tea.Cmd {
 	if len(p.panels) == 0 || !p.variablesReady {
 		return nil
@@ -562,7 +568,7 @@ func (p *panelView) fetchPanelData() tea.Cmd {
 	}
 
 	p.invalidatePanelQuery()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), panelQueryTimeout)
 	p.cancel = cancel
 	generation := p.generation
 	p.loading = true
@@ -573,10 +579,10 @@ func (p *panelView) fetchPanelData() tea.Cmd {
 			variables, variableOverrides, variableOptions, allPanels,
 		)
 		if err != nil {
-			return panelErrorMsg{err: err, generation: generation}
+			return panelErrorMsg{view: p, err: err, generation: generation}
 		}
 
-		return panelDataMsg{result: result, generation: generation}
+		return panelDataMsg{view: p, result: result, generation: generation}
 	}
 }
 
@@ -645,9 +651,13 @@ func (p *panelView) renderTitleBar(width int) string {
 			Dark:  colorDarkText,
 		})
 
+	marker := " "
+	if p.loading {
+		marker = "* "
+	}
 	title := fmt.Sprintf(
-		" %s  (%d/%d)",
-		panel.Title, p.index+1, len(p.panels),
+		"%s%s  (%d/%d)",
+		marker, panel.Title, p.index+1, len(p.panels),
 	)
 	title = truncateTableText(title, max(width, 1))
 
@@ -673,7 +683,7 @@ func (p *panelView) sourcePanelURL() string {
 
 // renderContent renders either loading state, error, or panel data.
 func (p *panelView) renderContent(width, height int) string {
-	if p.loading {
+	if p.loading && p.data == nil {
 		return centerText("Loading panel data...", width, height)
 	}
 

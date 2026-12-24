@@ -15,15 +15,20 @@ import (
 	"github.com/gengwg/g5a/grafana"
 )
 
-const dashboardQueryConcurrency = 4
+const (
+	dashboardQueryConcurrency = 4
+	panelQueryTimeout         = 60 * time.Second
+)
 
 type dashboardPanelDataMsg struct {
+	view       *dashboardView // requester
 	key        string
 	generation int
 	result     *grafana.QueryResult
 }
 
 type dashboardPanelErrorMsg struct {
+	view       *dashboardView // requester
 	key        string
 	generation int
 	err        error
@@ -72,6 +77,7 @@ type dashboardView struct {
 
 	generation         int
 	variableGeneration int
+	queries            context.Context //nolint:containedctx // automatic refreshes join the running generation
 	cancel             context.CancelFunc
 	semaphore          chan struct{}
 }
@@ -85,6 +91,7 @@ func newDashboardView(client *grafana.Client, uid string) *dashboardView {
 		errors:    make(map[string]error),
 		loading:   make(map[string]bool),
 		bodyCache: make(map[string]panelBodyCache),
+		queries:   context.Background(),
 		timeRange: grafana.TimeRange{From: defaultTimeFrom, To: timeNow, Timezone: "", WeekStart: "", NowDelay: ""},
 		semaphore: make(chan struct{}, dashboardQueryConcurrency),
 	}
@@ -116,7 +123,7 @@ func (d *dashboardView) Update(msg tea.Msg) (view, tea.Cmd) {
 		if msg.generation != d.generation {
 			return d, nil
 		}
-		return d, d.refreshAndSchedule()
+		return d, tea.Batch(d.fetchIdlePanels(), d.scheduleRefresh())
 	case setVariablesMsg:
 		return d, d.changeVariables(msg.values)
 	case setTimeRangeMsg:
@@ -396,22 +403,34 @@ func (d *dashboardView) scheduleRefresh() tea.Cmd {
 	})
 }
 
+// startRefresh restarts every panel query, cancelling the running ones.
 func (d *dashboardView) startRefresh() tea.Cmd {
 	d.invalidatePanelQueries()
+	d.queries, d.cancel = context.WithCancel(context.Background())
+	clear(d.loading)
+
+	return d.fetchIdlePanels()
+}
+
+// fetchIdlePanels queries the panels that are not waiting for a result. If each
+// automatic refresh restarted a query slower than the interval, that panel
+// would never draw.
+func (d *dashboardView) fetchIdlePanels() tea.Cmd {
 	if len(d.instances) == 0 {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	d.cancel = cancel
 	generation := d.generation
 	widths := d.panelWidths()
 	commands := make([]tea.Cmd, 0, len(d.instances))
 
 	for _, instance := range d.instances {
+		if d.loading[instance.Key] {
+			continue
+		}
 		d.loading[instance.Key] = true
 		commands = append(commands, d.fetchPanel(
-			ctx,
+			d.queries,
 			generation,
 			instance,
 			widths[instance.Key],
@@ -438,9 +457,11 @@ func (d *dashboardView) fetchPanel(
 			defer func() { <-d.semaphore }()
 		case <-ctx.Done():
 			return dashboardPanelErrorMsg{
-				key: instance.Key, generation: generation, err: ctx.Err(),
+				view: d, key: instance.Key, generation: generation, err: ctx.Err(),
 			}
 		}
+		ctx, cancel := context.WithTimeout(ctx, panelQueryTimeout)
+		defer cancel()
 
 		maxDataPoints := max(width, 20)
 		result, err := queryPanelData(
@@ -457,12 +478,12 @@ func (d *dashboardView) fetchPanel(
 		)
 		if err != nil {
 			return dashboardPanelErrorMsg{
-				key: instance.Key, generation: generation, err: err,
+				view: d, key: instance.Key, generation: generation, err: err,
 			}
 		}
 
 		return dashboardPanelDataMsg{
-			key: instance.Key, generation: generation, result: result,
+			view: d, key: instance.Key, generation: generation, result: result,
 		}
 	}
 }
