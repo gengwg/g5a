@@ -672,15 +672,7 @@ func (p *panelView) sourcePanelURL() string {
 }
 
 // renderContent renders either loading state, error, or panel data.
-func (p *panelView) renderContent(width, height int) (rendered string) {
-	defer func() {
-		if r := recover(); r != nil {
-			rendered = centerText(
-				fmt.Sprintf("render error: %v", r), width, height,
-			)
-		}
-	}()
-
+func (p *panelView) renderContent(width, height int) string {
 	if p.loading {
 		return centerText("Loading panel data...", width, height)
 	}
@@ -694,14 +686,13 @@ func (p *panelView) renderContent(width, height int) (rendered string) {
 	}
 
 	panel := p.panels[p.index]
-	renderer := RendererForPanel(panel.Type)
 	if len(p.data.Warnings) == 0 {
-		return renderer.Render(p.data, panel, width, height, p.hiddenSeries)
+		return renderPanel(p.data, panel, width, height, p.hiddenSeries)
 	}
 
 	warning := "! " + strings.Join(p.data.Warnings, "; ")
 	warning = truncateTableText(warning, width)
-	body := renderer.Render(p.data, panel, width, max(height-1, 1), p.hiddenSeries)
+	body := renderPanel(p.data, panel, width, max(height-1, 1), p.hiddenSeries)
 
 	return warning + "\n" + body
 }

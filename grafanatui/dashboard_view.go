@@ -662,7 +662,6 @@ func (d *dashboardView) renderPanelBody(
 		return cached.body
 	}
 
-	renderer := RendererForPanel(instance.Panel.Type)
 	renderHeight := height
 	warning := ""
 	if len(result.Warnings) > 0 {
@@ -670,7 +669,7 @@ func (d *dashboardView) renderPanelBody(
 		warning = truncateTableText(warning, width) + "\n"
 		renderHeight = max(height-1, 1)
 	}
-	body := warning + renderer.Render(result, instance.Panel, width, renderHeight, nil)
+	body := warning + renderPanel(result, instance.Panel, width, renderHeight, nil)
 	d.bodyCache[instance.Key] = panelBodyCache{
 		result: result, body: body, width: width, height: height,
 	}

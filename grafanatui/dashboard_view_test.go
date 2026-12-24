@@ -129,6 +129,35 @@ func TestDashboardViewIsolatesPanelErrors(t *testing.T) {
 	}
 }
 
+// A frame whose data lacks the columns in its schema makes several renderers panic.
+func TestDashboardViewContainsRendererPanic(t *testing.T) {
+	t.Parallel()
+
+	view := newDashboardView(nil, "fixture")
+	view.dashboard = &grafana.Dashboard{Title: "Fixture"}
+	view.instances = []grafana.PanelInstance{
+		{Key: "1", Panel: grafana.Panel{
+			ID: 1, Type: "stat", Title: "Healthy", GridPos: grafana.GridPos{W: 12, H: 4},
+		}},
+		{Key: "2", Panel: grafana.Panel{
+			ID: 2, Type: "barchart", Title: "Malformed", GridPos: grafana.GridPos{X: 12, W: 12, H: 4},
+		}},
+	}
+	view.results["1"] = numericResult(42)
+	view.results["2"] = &grafana.QueryResult{Results: map[string]grafana.QueryResultData{
+		"A": {Frames: []grafana.DataFrame{{Schema: grafana.DataFrameSchema{
+			Fields: []grafana.DataFrameField{{Name: "site", Type: "string"}},
+		}}}},
+	}}
+
+	output := view.View(100, 8)
+	for _, expected := range []string{"42", "render error"} {
+		if !strings.Contains(output, expected) {
+			t.Errorf("dashboard does not contain %q:\n%s", expected, output)
+		}
+	}
+}
+
 func TestDashboardViewRejectsStaleResult(t *testing.T) {
 	t.Parallel()
 

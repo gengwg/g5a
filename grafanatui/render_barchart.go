@@ -63,27 +63,9 @@ func (r *barChartRenderer) renderCategorized(
 					continue
 				}
 
-				var barValues []barchart.BarValue
-
-				for colorIdx, fieldName := range fieldNames {
-					values := series[fieldName]
-					if catIdx >= len(values) {
-						continue
-					}
-
-					color := chartColor(colorIdx)
-					style := lipgloss.NewStyle().Foreground(color)
-
-					barValues = append(barValues, barchart.BarValue{
-						Name:  fieldName,
-						Value: values[catIdx],
-						Style: style,
-					})
-				}
-
 				chart.Push(barchart.BarData{
 					Label:  category,
-					Values: barValues,
+					Values: categoryBars(fieldNames, series, catIdx),
 				})
 			}
 
@@ -98,6 +80,31 @@ func (r *barChartRenderer) renderCategorized(
 	}
 
 	return "", false
+}
+
+// categoryBars returns the bars of one category. A null gets no bar: the chart
+// library panics on NaN.
+func categoryBars(
+	fieldNames []string,
+	series map[string][]float64,
+	catIdx int,
+) []barchart.BarValue {
+	var bars []barchart.BarValue
+
+	for colorIdx, fieldName := range fieldNames {
+		values := series[fieldName]
+		if catIdx >= len(values) || math.IsNaN(values[catIdx]) {
+			continue
+		}
+
+		bars = append(bars, barchart.BarValue{
+			Name:  fieldName,
+			Value: values[catIdx],
+			Style: lipgloss.NewStyle().Foreground(chartColor(colorIdx)),
+		})
+	}
+
+	return bars
 }
 
 // renderFlat handles simple single-value-per-series data.
@@ -138,14 +145,15 @@ func (r *barChartRenderer) renderFlat(
 			category = fmt.Sprintf("%s #%d", category, categories[category])
 		}
 
-		chart.Push(barchart.BarData{
-			Label: category,
-			Values: []barchart.BarValue{{
+		var barValues []barchart.BarValue
+		if !math.IsNaN(value) {
+			barValues = append(barValues, barchart.BarValue{
 				Name:  category,
 				Value: value,
 				Style: style,
-			}},
-		})
+			})
+		}
+		chart.Push(barchart.BarData{Label: category, Values: barValues})
 
 		colorIndex++
 	}
@@ -237,7 +245,9 @@ func collectMaxValue(values map[string]float64) float64 {
 	maxVal := 0.0
 
 	for _, v := range values {
-		maxVal = math.Max(maxVal, v)
+		if !math.IsNaN(v) {
+			maxVal = math.Max(maxVal, v)
+		}
 	}
 
 	return maxVal
@@ -260,7 +270,7 @@ func collectCategorizedMax(
 		var sum float64
 
 		for _, fieldValues := range series {
-			if catIdx < len(fieldValues) {
+			if catIdx < len(fieldValues) && !math.IsNaN(fieldValues[catIdx]) {
 				sum += fieldValues[catIdx]
 			}
 		}
