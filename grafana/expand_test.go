@@ -155,6 +155,39 @@ func TestExpandPanels_ExpandedRowRepeat(t *testing.T) {
 	assertUniqueInstanceKeys(t, instances)
 }
 
+// A variable that failed to resolve is missing from the options. Whatever else
+// is unknown about it, the panels repeated by it must stay visible.
+func TestExpandPanels_FailedRepeatVariableKeepsPanel(t *testing.T) {
+	t.Parallel()
+
+	variables := map[string]grafana.TemplateVariable{
+		"All":          {Multi: true, IncludeAll: true},
+		"no selection": {Multi: true},
+		"single value": {},
+	}
+	for name, variable := range variables {
+		variable.Name = "node"
+		for _, panels := range [][]grafana.Panel{
+			{{ID: 1, Type: "stat", Title: "Panel $node", Repeat: "node", GridPos: grafana.GridPos{W: 24, H: 4}}},
+			{
+				{ID: 1, Type: "row", Repeat: "node", GridPos: grafana.GridPos{H: 1}},
+				{ID: 2, Type: "stat", Title: "In row", GridPos: grafana.GridPos{Y: 1, W: 24, H: 4}},
+			},
+		} {
+			failed := grafana.ExpandPanels(panels, []grafana.TemplateVariable{variable}, nil, nil)
+			if len(failed) != 1 {
+				t.Errorf("%s: %q expanded to %d panels, want 1", name, panels[0].Type, len(failed))
+			}
+			resolved := grafana.ExpandPanels(
+				panels, []grafana.TemplateVariable{variable}, map[string][]string{"node": {}}, nil,
+			)
+			if len(resolved) != 0 {
+				t.Errorf("%s: %q without values expanded to %d panels, want 0", name, panels[0].Type, len(resolved))
+			}
+		}
+	}
+}
+
 func TestExpandPanels_CollapsedRowAndPanelRepeats(t *testing.T) {
 	t.Parallel()
 

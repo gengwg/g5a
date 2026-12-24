@@ -124,11 +124,19 @@ func TestFailedVariableOnlyAffectsItsPanels(t *testing.T) {
 func TestFailedVariableKeepsRepeatedPanel(t *testing.T) {
 	t.Parallel()
 
-	view, _ := newFailedVariableDashboard(t, strings.Replace(
-		failedVariableDashboard, `"current":{"text":"n1","value":["n1"]}`, `"current":{"text":"All","value":["$__all"]}`, 1,
-	))
-	if len(view.instances) != 3 {
-		t.Errorf("got %d panels, want the repeated one kept: %v", len(view.instances), view.err)
+	const allowAll, saved = `"multi":true,"includeAll":true`, `"current":{"text":"n1","value":["n1"]}`
+	for _, replacements := range [][]string{
+		{saved, `"current":{"text":"All","value":["$__all"]}`},
+		{saved, `"current":{}`, allowAll, `"multi":true`},
+	} {
+		view, _ := newFailedVariableDashboard(t, strings.NewReplacer(replacements...).Replace(failedVariableDashboard))
+		if len(view.instances) != 3 {
+			t.Fatalf("%v: got %d panels, want the repeated one kept: %v", replacements, len(view.instances), view.err)
+		}
+		repeated := view.results[view.instances[2].Key]
+		if repeated == nil || len(repeated.Warnings) == 0 {
+			t.Errorf("%v: repeated panel does not show why its variable failed", replacements)
+		}
 	}
 }
 
