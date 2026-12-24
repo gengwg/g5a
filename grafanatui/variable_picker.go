@@ -122,7 +122,7 @@ func (v *variablePickerView) enterEditMode() (view, tea.Cmd) {
 	v.optCursor = 0
 	v.optOffset = 0
 
-	currentVal := v.values[varName]
+	currentVal := grafana.SelectionText(v.values[varName])
 
 	for i, opt := range opts {
 		if opt == currentVal {
@@ -225,7 +225,7 @@ func (v *variablePickerView) selectOption(
 	if selected == allOptionValue {
 		v.values[variable.Name] = allOptionValue
 	} else {
-		v.values[variable.Name] = selected
+		v.values[variable.Name] = grafana.JoinSelection([]string{selected})
 	}
 
 	v.editing = false
@@ -255,7 +255,7 @@ func (v *variablePickerView) toggleOption(selected string) {
 	if !found {
 		values = append(values, selected)
 	}
-	v.values[variable.Name] = strings.Join(values, ",")
+	v.values[variable.Name] = grafana.JoinSelection(values)
 }
 
 func variableSelectedValues(current string) []string {
@@ -263,22 +263,14 @@ func variableSelectedValues(current string) []string {
 		return []string{}
 	}
 
-	parts := strings.Split(current, ",")
-	values := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if value := strings.TrimSpace(part); value != "" {
-			values = append(values, value)
-		}
-	}
-
-	return values
+	return grafana.SplitSelection(current)
 }
 
 func (v *variablePickerView) optionSelected(variable grafana.TemplateVariable, option string) bool {
 	current := v.values[variable.Name]
 	if option == allOptionValue {
 		return current == allOptionValue || current == ".*" ||
-			(variable.AllValue != "" && current == variable.AllValue)
+			(variable.AllValue != "" && grafana.SelectionText(current) == variable.AllValue)
 	}
 
 	return slices.Contains(variableSelectedValues(current), option)
@@ -338,7 +330,7 @@ func (v *variablePickerView) renderVariables(_ int) string {
 
 	for i := v.varOffset; i < end; i++ {
 		variable := v.variables[i]
-		val := v.values[variable.Name]
+		val := grafana.SelectionText(v.values[variable.Name])
 
 		if val == "" {
 			val = "(empty)"

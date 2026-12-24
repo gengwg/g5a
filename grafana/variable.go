@@ -162,13 +162,13 @@ func variableValues(
 		if override == grafanaAllToken || (variable.IncludeAll && override == ".*") {
 			return []string{grafanaAllToken}, variable.AllValue != ""
 		}
-		if variable.IncludeAll && variable.AllValue != "" && override == variable.AllValue {
+		if variable.IncludeAll && variable.AllValue != "" && SelectionText(override) == variable.AllValue {
 			return nil, true
 		}
 		if variable.Multi && strings.Contains(override, ",") {
-			return splitVariableValues(override), false
+			return SplitSelection(override), false
 		}
-		return []string{override}, false
+		return []string{SelectionText(override)}, false
 	}
 
 	if len(variable.Current.Value) > 0 {
@@ -249,7 +249,7 @@ func resolveCurrentValue(variable TemplateVariable) string {
 		return variable.AllValue
 	}
 
-	return strings.Join(values, ",")
+	return JoinSelection(values)
 }
 
 // rawMessageToString extracts a string or joins an array of strings.

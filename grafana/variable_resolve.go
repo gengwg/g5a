@@ -18,6 +18,7 @@ import (
 const (
 	variableTypeCustom       = "custom"
 	variableTypeInterval     = "interval"
+	variableTypeQuery        = "query"
 	grafanaTimeNow           = "now"
 	grafanaIntervalAutoToken = "$__auto"
 )
@@ -56,8 +57,6 @@ func (c *Client) ResolveVariableOptionsWithTimeRange(
 	)
 }
 
-// ResolveVariableOptionsWithSelections resolves variables in dashboard order,
-// using current selections for dependent queries when supplied.
 func shouldFetchQueryVariable(variable TemplateVariable, initialLoad bool) bool {
 	if initialLoad && len(variable.Options) == 0 {
 		return true
@@ -69,6 +68,8 @@ func shouldFetchQueryVariable(variable TemplateVariable, initialLoad bool) bool 
 	return variable.Refresh == 2
 }
 
+// ResolveVariableOptionsWithSelections resolves variables in dependency order,
+// using current selections for dependent queries when supplied.
 func (c *Client) ResolveVariableOptionsWithSelections(
 	ctx context.Context,
 	variables []TemplateVariable,
@@ -123,7 +124,7 @@ func (c *Client) ResolveVariableOptionsWithChanges(
 	)
 }
 
-// resolveVariableOptions resolves variables in dashboard order.
+// resolveVariableOptions resolves variables in dependency order.
 //
 //nolint:cyclop // variable types and selection handling share one ordered pipeline
 func (c *Client) resolveVariableOptions(
@@ -141,7 +142,7 @@ func (c *Client) resolveVariableOptions(
 	defaults := make(map[string]string, len(variables))
 	failed := make(VariablesError)
 	var datasources []datasourceInfo
-	variables = slices.Clone(variables) // All means the options resolved here, not the saved ones
+	variables = variablesByDependency(variables) // a copy: All means the options resolved here, not the saved ones
 
 	for index, variable := range variables {
 		var opts []string
@@ -160,7 +161,7 @@ func (c *Client) resolveVariableOptions(
 			current = resolveDatasourceSelection(datasources, current, rawMessageToString(variable.Current.Text))
 		case variableTypeInterval:
 			opts = intervalVariableOptions(variable)
-		case "query":
+		case variableTypeQuery:
 			fetched, err := c.queryVariableOptions(
 				ctx, variable, variables, defaults, timeRange, initialLoad, previousOptions, invalidated,
 			)
@@ -270,7 +271,55 @@ func queryVariableDependsOn(
 		return true
 	}
 
-	return textReferencesVariable(variable.Definition+"\n"+string(variable.Query)+"\n"+variable.Regex, changed)
+	return textReferencesVariable(variableQueryText(variable), changed)
+}
+
+func variableQueryText(variable TemplateVariable) string {
+	return variable.Definition + "\n" + string(variable.Query) + "\n" + variable.Regex
+}
+
+// variablesByDependency returns a copy in which every variable comes after the
+// ones its query uses. Otherwise it keeps the dashboard's order, which only
+// decides how variables are shown. Variables that need each other have no right
+// order, and the later one then sees the saved selection of the other.
+func variablesByDependency(variables []TemplateVariable) []TemplateVariable {
+	ordered := make([]TemplateVariable, 0, len(variables))
+	visited := make([]bool, len(variables))
+	var visit func(index int)
+	visit = func(index int) {
+		if visited[index] {
+			return
+		}
+		visited[index] = true
+		for other := range variables {
+			if variableUses(variables[index], variables[other].Name) {
+				visit(other)
+			}
+		}
+		ordered = append(ordered, variables[index])
+	}
+	for index := range variables {
+		visit(index)
+	}
+
+	return ordered
+}
+
+func variableUses(variable TemplateVariable, name string) bool {
+	if variable.Type != variableTypeQuery && variable.Type != datasourceVariableName {
+		return false // other types do not interpolate
+	}
+	text := variableQueryText(variable)
+	if variable.Datasource != nil {
+		text += "\n" + variable.Datasource.UID + "\n" + variable.Datasource.Type
+	}
+	if textReferencesVariable(text, map[string]bool{name: true}) {
+		return true
+	}
+
+	// A query without a datasource falls back to the datasource variable.
+	return variable.Type == variableTypeQuery && name == datasourceVariableName &&
+		(variable.Datasource == nil || variable.Datasource.UID == "")
 }
 
 func textReferencesVariable(text string, names map[string]bool) bool {
@@ -363,7 +412,7 @@ func resolveDatasourceSelection(
 	current string,
 	savedText string,
 ) string {
-	for _, reference := range []string{current, savedText} {
+	for _, reference := range []string{SelectionText(current), savedText} {
 		for _, datasource := range datasources {
 			if datasource.IsDefault && reference == defaultDatasourceName {
 				return datasource.UID
@@ -386,8 +435,8 @@ func defaultVariableSelection(
 	current string,
 ) string {
 	if isAllSelection(variable, current) {
-		if variable.AllValue != "" && current == variable.AllValue {
-			return current
+		if variable.AllValue != "" && SelectionText(current) == variable.AllValue {
+			return variable.AllValue
 		}
 		if current != "" && current != ".*" {
 			return current
@@ -395,22 +444,13 @@ func defaultVariableSelection(
 		return grafanaAllToken
 	}
 
-	if variable.Multi && strings.Contains(current, ",") {
-		selected := splitVariableValues(current)
-		valid := true
-		for _, value := range selected {
-			if !slices.Contains(options, value) {
-				valid = false
-				break
-			}
+	if current != "" {
+		if len(options) == 0 {
+			return current
 		}
-		if valid && len(selected) > 0 {
-			return strings.Join(selected, ",")
+		if values, ok := selectedOptions(variable, options, current); ok {
+			return JoinSelection(values)
 		}
-	}
-
-	if current != "" && (len(options) == 0 || slices.Contains(options, current)) {
-		return current
 	}
 	if variable.IncludeAll {
 		if variable.AllValue != "" {
@@ -419,7 +459,7 @@ func defaultVariableSelection(
 		return grafanaAllToken
 	}
 	if len(options) > 0 {
-		return options[0]
+		return JoinSelection(options[:1])
 	}
 
 	return ""
@@ -454,7 +494,7 @@ func (c *Client) fetchQueryVariableOptions(
 		datasourceType = variable.Datasource.Type
 	}
 	if datasourceUID == "" {
-		datasourceUID = resolved[datasourceVariableName]
+		datasourceUID = SelectionText(resolved[datasourceVariableName])
 	}
 	if datasourceUID == "" {
 		return nil, fmt.Errorf("%w: %s", errNoDatasource, variable.Name)

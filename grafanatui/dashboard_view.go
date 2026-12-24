@@ -382,7 +382,7 @@ func (d *dashboardView) expandPanels() {
 	}
 	d.instances = grafana.ExpandPanels(
 		d.dashboard.Panels,
-		d.dashboard.Templating.List,
+		withResolvedVariableOptions(d.dashboard.Templating.List, d.variableOptions),
 		d.variableOptions,
 		d.variableValues,
 	)

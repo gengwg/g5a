@@ -105,7 +105,7 @@ func expandPanelRepeats(
 			repeated := panel
 			repeated.GridPos.Y = panel.GridPos.Y + (valueIndex/perRow)*panel.GridPos.H
 			overrides := cloneStrings(baseOverrides)
-			overrides[variable.Name] = value
+			overrides[variable.Name] = JoinSelection([]string{value})
 
 			instances = append(instances, newPanelInstance(
 				repeated,
@@ -182,7 +182,7 @@ func expandRowGroup(
 	for _, value := range values {
 		rowSelections := cloneStrings(selections)
 		if repeated {
-			rowSelections[variable.Name] = value
+			rowSelections[variable.Name] = JoinSelection([]string{value})
 		}
 		expanded, heightOffset := expandRowGroupValue(group, variableByName, options, rowSelections)
 		height := group.height + heightOffset
@@ -379,21 +379,23 @@ func RepeatValues(
 	}
 
 	if variable.Multi && strings.Contains(selected, ",") {
-		parts := strings.Split(selected, ",")
-		values := make([]string, 0, len(parts))
-		for _, part := range parts {
-			if value := strings.TrimSpace(part); value != "" {
-				values = append(values, value)
-			}
-		}
-		return values
+		return SplitSelection(selected)
 	}
 
 	if selected == "" {
 		return []string{}
 	}
 
-	return []string{selected}
+	return []string{SelectionText(selected)}
+}
+
+// InterpolatePanel returns the panel with the variables in its title and text
+// resolved, as [ExpandPanels] does.
+func InterpolatePanel(panel Panel, variables []TemplateVariable, selections map[string]string) Panel {
+	panel.Title = resolveVariables(panel.Title, variables, selections, formatText, 0)
+	resolveTextPanelOptions(&panel, variables, selections)
+
+	return panel
 }
 
 func newPanelInstance(
@@ -404,12 +406,9 @@ func newPanelInstance(
 	repeatIndex int,
 	repeatLength int,
 ) PanelInstance {
-	panel.Title = resolveVariables(panel.Title, variables, overrides, formatText, 0)
-	resolveTextPanelOptions(&panel, variables, overrides)
-
 	return PanelInstance{
 		Key:          key,
-		Panel:        panel,
+		Panel:        InterpolatePanel(panel, variables, overrides),
 		Variables:    overrides,
 		RepeatIndex:  repeatIndex,
 		RepeatLength: max(repeatLength, 1),
@@ -458,7 +457,7 @@ func isAllSelection(variable TemplateVariable, selected string) bool {
 		return true
 	}
 
-	return variable.AllValue != "" && selected == variable.AllValue
+	return variable.AllValue != "" && SelectionText(selected) == variable.AllValue
 }
 
 func instanceKey(panel Panel, index int, repeatValue string) string {

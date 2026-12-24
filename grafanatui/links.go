@@ -212,7 +212,7 @@ func interpolatePanelLink(
 			return variableQueryParameter(name, value)
 		}
 
-		return url.QueryEscape(value)
+		return url.QueryEscape(grafana.SelectionText(value))
 	})
 	if !resolved || strings.Contains(rawURL, "$") {
 		slog.Debug("dropping unresolved panel link")
@@ -253,7 +253,7 @@ func interpolateLinkTitle(raw string, labels, variables map[string]string) (stri
 			return allVariableLabel
 		}
 
-		return value
+		return grafana.SelectionText(value)
 	})
 
 	return title, resolved
@@ -325,7 +325,7 @@ func linkVariables(query url.Values) map[string]string {
 	variables := make(map[string]string)
 	for name, values := range query {
 		if strings.HasPrefix(name, "var-") && len(values) > 0 {
-			variables[strings.TrimPrefix(name, "var-")] = strings.Join(values, ",")
+			variables[strings.TrimPrefix(name, "var-")] = grafana.SelectionFromQuery(values)
 		}
 	}
 
@@ -371,7 +371,7 @@ func variableQueryParameter(name, value string) string {
 	}
 	parts := make([]string, 0, len(values))
 	for _, item := range values {
-		parts = append(parts, "var-"+url.QueryEscape(name)+"="+url.QueryEscape(item))
+		parts = append(parts, "var-"+url.QueryEscape(name)+"="+url.QueryEscape(grafana.SelectionText(item)))
 	}
 
 	return strings.Join(parts, "&")
@@ -384,5 +384,5 @@ func concreteVariableValue(value string) string {
 		return ""
 	}
 
-	return value
+	return grafana.SelectionText(value)
 }

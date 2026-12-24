@@ -94,7 +94,7 @@ func (p *panelPickerView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 	}
 }
 
-// selectPanel returns commands to pop this view and jump to the
+// selectPanel returns a command to pop this view and jump to the
 // selected panel.
 func (p *panelPickerView) selectPanel() (view, tea.Cmd) {
 	selected, ok := p.list.SelectedItem().(panelPickerItem)
@@ -102,15 +102,7 @@ func (p *panelPickerView) selectPanel() (view, tea.Cmd) {
 		return p, nil
 	}
 
-	index := selected.index
-
-	// Send popViewMsg first, then jumpToPanelMsg after the pop is
-	// processed. Using tea.Sequence ensures ordering so the jump
-	// message reaches the panelView (not this picker).
-	return p, tea.Sequence(
-		func() tea.Msg { return popViewMsg{} },
-		func() tea.Msg { return jumpToPanelMsg{index: index} },
-	)
+	return p, func() tea.Msg { return popAndJumpMsg{from: p, index: selected.index} }
 }
 
 // View renders the panel picker.

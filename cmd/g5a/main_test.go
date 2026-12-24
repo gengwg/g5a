@@ -41,6 +41,18 @@ func TestParseGrafanaURL(t *testing.T) {
 	}
 }
 
+func TestParseGrafanaURLValueWithComma(t *testing.T) {
+	t.Parallel()
+
+	parts := parseGrafanaURL("https://grafana.example.com/d/abc?var-owner=Example%2C+Inc.&var-owner=a&var-node=n1,n2")
+	owner := grafana.TemplateVariable{Name: "owner", Multi: true} //nolint:exhaustruct // only the name and type matter
+	node := grafana.TemplateVariable{Name: "node", Multi: true}   //nolint:exhaustruct // only the name and type matter
+	got := grafana.ResolveVariables("${owner:json} ${node:json}", []grafana.TemplateVariable{owner, node}, parts.variables)
+	if want := `["Example, Inc.","a"] ["n1","n2"]`; got != want {
+		t.Errorf("selected values = %s, want %s", got, want)
+	}
+}
+
 func TestParseGrafanaURLDefaults(t *testing.T) {
 	t.Parallel()
 

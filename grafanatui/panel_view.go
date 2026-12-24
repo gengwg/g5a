@@ -471,7 +471,11 @@ func (p *panelView) openPanelPicker() (view, tea.Cmd) {
 		return p, nil
 	}
 
-	picker := newPanelPickerView(p.panels, p.index)
+	panels := make([]grafana.Panel, 0, len(p.panels))
+	for _, panel := range p.panels {
+		panels = append(panels, p.withVariables(panel))
+	}
+	picker := newPanelPickerView(panels, p.index)
 
 	return p, func() tea.Msg {
 		return pushViewMsg{from: p, v: picker}
@@ -673,7 +677,7 @@ func (p *panelView) renderDrilldownLinks(width int) string {
 
 // renderTitleBar renders the panel title and index.
 func (p *panelView) renderTitleBar(width int) string {
-	panel := p.panels[p.index]
+	panel := p.withVariables(p.panels[p.index])
 
 	titleStyle := lipgloss.NewStyle().
 		Bold(true).
@@ -712,6 +716,14 @@ func (p *panelView) sourcePanelURL() string {
 	return rawURL
 }
 
+// withVariables returns a panel as it is shown, with the variables in its title
+// and text resolved.
+func (p *panelView) withVariables(panel grafana.Panel) grafana.Panel {
+	variables := withResolvedVariableOptions(p.dashboard.Templating.List, p.variableOptions)
+
+	return grafana.InterpolatePanel(panel, variables, p.variableValues)
+}
+
 // renderContent renders either loading state, error, or panel data.
 func (p *panelView) renderContent(width, height int) string {
 	if p.loading && p.data == nil {
@@ -726,7 +738,7 @@ func (p *panelView) renderContent(width, height int) string {
 		return centerText("No data", width, height)
 	}
 
-	panel := p.panels[p.index]
+	panel := p.withVariables(p.panels[p.index])
 	if len(p.data.Warnings) == 0 {
 		return renderPanel(p.data, panel, width, height, p.hiddenSeries)
 	}
