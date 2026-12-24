@@ -120,7 +120,7 @@ func (t *timeRangePickerView) selectTimeRange() (view, tea.Cmd) {
 	}
 
 	return t, func() tea.Msg {
-		return popAndSetTimeRangeMsg{timeRange: timeRange}
+		return popAndSetTimeRangeMsg{from: t, timeRange: timeRange}
 	}
 }
 

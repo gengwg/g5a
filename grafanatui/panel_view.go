@@ -430,7 +430,7 @@ func (p *panelView) openDrilldown(index int) (view, tea.Cmd) {
 		target = next
 	}
 
-	return p, func() tea.Msg { return pushDrilldownViewMsg{v: target} }
+	return p, func() tea.Msg { return pushDrilldownViewMsg{from: p, v: target} }
 }
 
 // navigatePanel moves to the next or previous panel.
@@ -471,7 +471,7 @@ func (p *panelView) openPanelPicker() (view, tea.Cmd) {
 	picker := newPanelPickerView(p.panels, p.index)
 
 	return p, func() tea.Msg {
-		return pushViewMsg{v: picker}
+		return pushViewMsg{from: p, v: picker}
 	}
 }
 
@@ -480,7 +480,7 @@ func (p *panelView) openTimePicker() (view, tea.Cmd) {
 	picker := newTimeRangePickerView(p.timeRange)
 
 	return p, func() tea.Msg {
-		return pushViewMsg{v: picker}
+		return pushViewMsg{from: p, v: picker}
 	}
 }
 
@@ -497,7 +497,7 @@ func (p *panelView) openVariablePicker() (view, tea.Cmd) {
 	)
 
 	return p, func() tea.Msg {
-		return pushViewMsg{v: picker}
+		return pushViewMsg{from: p, v: picker}
 	}
 }
 
@@ -510,7 +510,7 @@ func (p *panelView) openSeriesFilter() (view, tea.Cmd) {
 	filter := newSeriesFilterView(p.data, p.hiddenSeries)
 
 	return p, func() tea.Msg {
-		return pushViewMsg{v: filter}
+		return pushViewMsg{from: p, v: filter}
 	}
 }
 

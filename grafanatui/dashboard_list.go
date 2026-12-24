@@ -181,7 +181,7 @@ func (d *dashboardListView) selectDashboard() (view, tea.Cmd) {
 	pv := newDashboardView(d.client, selected.result.UID)
 
 	return d, func() tea.Msg {
-		return pushViewMsg{v: pv}
+		return pushViewMsg{from: d, v: pv}
 	}
 }
 

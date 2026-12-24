@@ -97,7 +97,7 @@ func (v *variablePickerView) handleVariableKeyMsg(
 		return v.enterEditMode()
 	case keyEsc:
 		return v, func() tea.Msg {
-			return popAndSetVariablesMsg{values: v.values}
+			return popAndSetVariablesMsg{from: v, values: v.values}
 		}
 	}
 

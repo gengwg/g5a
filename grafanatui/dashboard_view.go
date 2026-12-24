@@ -279,7 +279,7 @@ func (d *dashboardView) handleKeyMsg(msg tea.KeyMsg) (view, tea.Cmd) {
 		return d, d.manualRefresh()
 	case "t":
 		return d, func() tea.Msg {
-			return pushViewMsg{v: newTimeRangePickerView(d.timeRange)}
+			return pushViewMsg{from: d, v: newTimeRangePickerView(d.timeRange)}
 		}
 	case "v":
 		return d, d.openVariablePicker()
@@ -540,7 +540,7 @@ func (d *dashboardView) openVariablePicker() tea.Cmd {
 		d.variableValues,
 	)
 
-	return func() tea.Msg { return pushViewMsg{v: picker} }
+	return func() tea.Msg { return pushViewMsg{from: d, v: picker} }
 }
 
 func (d *dashboardView) openSelectedPanel() (view, tea.Cmd) {
@@ -554,7 +554,7 @@ func (d *dashboardView) openSelectedPanel() (view, tea.Cmd) {
 	panel.preserveTimeRange = true
 	panel.timeRange = d.timeRange
 
-	return d, func() tea.Msg { return pushViewMsg{v: panel} }
+	return d, func() tea.Msg { return pushViewMsg{from: d, v: panel} }
 }
 
 func (d *dashboardView) moveSelection(delta int) {
