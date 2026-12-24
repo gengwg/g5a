@@ -32,7 +32,7 @@ func TestDashboardAutoRefreshLeavesRunningQueries(t *testing.T) {
 	}
 
 	for range 3 {
-		_, command := view.Update(dashboardRefreshMsg{generation: view.generation})
+		_, command := view.Update(refreshTick(view))
 		runCommands(command, messages)
 		view.Update(receiveMessage(t, messages))
 	}

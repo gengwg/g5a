@@ -19,14 +19,20 @@ const (
 )
 
 type (
-	dashboardLoadedMsg struct{ dashboard *grafana.Dashboard }
-	panelDataMsg       struct {
-		view       *panelView // requester
+	dashboardLoadedMsg struct {
+		requestedBy
+
+		dashboard *grafana.Dashboard
+	}
+	panelDataMsg struct {
+		requestedBy
+
 		result     *grafana.QueryResult
 		generation int
 	}
 	panelErrorMsg struct {
-		view       *panelView // requester
+		requestedBy
+
 		err        error
 		generation int
 	}
@@ -268,11 +274,11 @@ func (p *panelView) resolveVariablesWithChanges(changedVariables map[string]bool
 			changedVariables,
 		)
 		if err != nil {
-			return variablesResolveErrorMsg{err: err, generation: generation}
+			return variablesResolveErrorMsg{requestedBy: requestedBy{p}, err: err, generation: generation}
 		}
 
 		return variablesResolvedMsg{
-			options: options, defaults: defaults, generation: generation,
+			requestedBy: requestedBy{p}, options: options, defaults: defaults, generation: generation,
 		}
 	}
 }
@@ -516,10 +522,10 @@ func (p *panelView) fetchDashboard() tea.Cmd {
 			contextBackground(), uid,
 		)
 		if err != nil {
-			return panelErrorMsg{view: p, err: err, generation: 0}
+			return panelErrorMsg{requestedBy: requestedBy{p}, err: err, generation: 0}
 		}
 
-		return dashboardLoadedMsg{dashboard: dashboard}
+		return dashboardLoadedMsg{requestedBy: requestedBy{p}, dashboard: dashboard}
 	}
 }
 
@@ -579,10 +585,10 @@ func (p *panelView) fetchPanelData() tea.Cmd {
 			variables, variableOverrides, variableOptions, allPanels,
 		)
 		if err != nil {
-			return panelErrorMsg{view: p, err: err, generation: generation}
+			return panelErrorMsg{requestedBy: requestedBy{p}, err: err, generation: generation}
 		}
 
-		return panelDataMsg{view: p, result: result, generation: generation}
+		return panelDataMsg{requestedBy: requestedBy{p}, result: result, generation: generation}
 	}
 }
 

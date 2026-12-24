@@ -21,21 +21,24 @@ const (
 )
 
 type dashboardPanelDataMsg struct {
-	view       *dashboardView // requester
+	requestedBy
+
 	key        string
 	generation int
 	result     *grafana.QueryResult
 }
 
 type dashboardPanelErrorMsg struct {
-	view       *dashboardView // requester
+	requestedBy
+
 	key        string
 	generation int
 	err        error
 }
 
 type dashboardRefreshMsg struct {
-	generation int
+	view  *dashboardView
+	timer int
 }
 
 type panelBodyCache struct {
@@ -46,6 +49,8 @@ type panelBodyCache struct {
 }
 
 type dashboardLoadErrorMsg struct {
+	requestedBy
+
 	err error
 }
 
@@ -77,6 +82,7 @@ type dashboardView struct {
 
 	generation         int
 	variableGeneration int
+	timer              int             // the current refresh timer; ticks of earlier ones are ignored
 	queries            context.Context //nolint:containedctx // automatic refreshes join the running generation
 	cancel             context.CancelFunc
 	semaphore          chan struct{}
@@ -120,7 +126,7 @@ func (d *dashboardView) Update(msg tea.Msg) (view, tea.Cmd) {
 		d.err = msg.err
 		return d, nil
 	case dashboardRefreshMsg:
-		if msg.generation != d.generation {
+		if msg.timer != d.timer {
 			return d, nil
 		}
 		return d, tea.Batch(d.fetchIdlePanels(), d.scheduleRefresh())
@@ -303,10 +309,10 @@ func (d *dashboardView) fetchDashboard() tea.Cmd {
 	return func() tea.Msg {
 		dashboard, err := client.GetDashboard(contextBackground(), uid)
 		if err != nil {
-			return dashboardLoadErrorMsg{err: err}
+			return dashboardLoadErrorMsg{requestedBy: requestedBy{d}, err: err}
 		}
 
-		return dashboardLoadedMsg{dashboard: dashboard}
+		return dashboardLoadedMsg{requestedBy: requestedBy{d}, dashboard: dashboard}
 	}
 }
 
@@ -340,11 +346,11 @@ func (d *dashboardView) resolveVariablesWithChanges(changedVariables map[string]
 			changedVariables,
 		)
 		if err != nil {
-			return variablesResolveErrorMsg{err: err, generation: generation}
+			return variablesResolveErrorMsg{requestedBy: requestedBy{d}, err: err, generation: generation}
 		}
 
 		return variablesResolvedMsg{
-			options: options, defaults: defaults, generation: generation,
+			requestedBy: requestedBy{d}, options: options, defaults: defaults, generation: generation,
 		}
 	}
 }
@@ -362,6 +368,7 @@ func (d *dashboardView) invalidatePanelQueries() {
 		d.cancel()
 	}
 	d.generation++
+	d.timer++
 }
 
 func (d *dashboardView) expandPanels() {
@@ -392,14 +399,16 @@ func (d *dashboardView) refreshAndSchedule() tea.Cmd {
 	return tea.Batch(refresh, tick)
 }
 
+// scheduleRefresh starts the next refresh timer and retires the previous one.
 func (d *dashboardView) scheduleRefresh() tea.Cmd {
+	d.timer++
 	if d.refresh <= 0 {
 		return nil
 	}
-	generation := d.generation
+	timer := d.timer
 
 	return tea.Tick(d.refresh, func(time.Time) tea.Msg {
-		return dashboardRefreshMsg{generation: generation}
+		return dashboardRefreshMsg{view: d, timer: timer}
 	})
 }
 
@@ -457,7 +466,7 @@ func (d *dashboardView) fetchPanel(
 			defer func() { <-d.semaphore }()
 		case <-ctx.Done():
 			return dashboardPanelErrorMsg{
-				view: d, key: instance.Key, generation: generation, err: ctx.Err(),
+				requestedBy: requestedBy{d}, key: instance.Key, generation: generation, err: ctx.Err(),
 			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, panelQueryTimeout)
@@ -478,12 +487,12 @@ func (d *dashboardView) fetchPanel(
 		)
 		if err != nil {
 			return dashboardPanelErrorMsg{
-				view: d, key: instance.Key, generation: generation, err: err,
+				requestedBy: requestedBy{d}, key: instance.Key, generation: generation, err: err,
 			}
 		}
 
 		return dashboardPanelDataMsg{
-			view: d, key: instance.Key, generation: generation, result: result,
+			requestedBy: requestedBy{d}, key: instance.Key, generation: generation, result: result,
 		}
 	}
 }
