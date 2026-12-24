@@ -257,7 +257,7 @@ func parseGrafanaURL(rawURL string) grafanaURLParts {
 		if strings.HasPrefix(name, "var-") && len(values) > 0 {
 			variable := strings.TrimPrefix(name, "var-")
 			if variable != "" {
-				parts.variables[variable] = strings.Join(values, ",")
+				parts.variables[variable] = grafana.SelectionFromQuery(values)
 			}
 		}
 	}

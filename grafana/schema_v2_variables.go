@@ -174,7 +174,7 @@ func classicV2Variable(source dashboardV2Variable) (TemplateVariable, error) {
 			return TemplateVariable{}, fmt.Errorf("decoding %s variable: %w", source.Kind, err)
 		}
 		variable := spec.classic()
-		variable.Type = "query"
+		variable.Type = variableTypeQuery
 		variable.Definition = spec.Definition
 		variable.Query = spec.Query.Spec
 		if spec.Query.Datasource != nil {

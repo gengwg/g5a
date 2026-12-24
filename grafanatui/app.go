@@ -92,6 +92,10 @@ type (
 		err        error
 		generation int
 	}
+	popAndJumpMsg struct {
+		from  view
+		index int
+	}
 	errMsg         struct{ err error }
 	jumpToPanelMsg struct{ index int }
 )
@@ -206,6 +210,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.handlePopAndForward(msg.from, msg)
 	case popAndSetVariablesMsg:
 		return a.handlePopAndForward(msg.from, setVariablesMsg{values: msg.values})
+	case popAndJumpMsg:
+		return a.handlePopAndForward(msg.from, jumpToPanelMsg{index: msg.index})
 	case setTimeRangeMsg:
 		return a.handleSetTimeRange(msg)
 	case errMsg:

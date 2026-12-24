@@ -30,11 +30,11 @@ Legacy timeseries targets without explicit `instant` or `range` fields default t
 | Prometheus `label_values` | Supported |
 | `query_result` and raw instant queries | Supported |
 | Datasource-native `queryType` variables (for example Incident `labels`/`severities`) | Supported |
-| Dependent variables | Resolved in dashboard order; selection edits refresh direct and transitive query/datasource dependencies |
+| Dependent variables | Resolved before the variables that use them, whatever their order in the dashboard; selection edits refresh direct and transitive query/datasource dependencies |
 | Regex extraction | Supported, including escaped interpolation, datasource-variable filters, filtering without a capture group, and the first capture group |
 | Multi-value and All | Supported, including repeat expansion |
 | Raw, pipe, regex, glob, text, CSV, JSON, query-param formatting | Supported |
-| Saved multi-value selections | Supported |
+| Saved multi-value selections | Supported, including values that contain a comma |
 | Dashboard schema v2 | GridLayout and RowsLayout supported; datasource, query, custom, constant, textbox, interval, and switch variables |
 | Interval Auto | Supported with `auto_min` and `auto_count`, including dependent variables and legacy Auto selections |
 
