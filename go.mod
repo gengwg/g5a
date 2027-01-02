@@ -1,12 +1,13 @@
 module github.com/gengwg/g5a
 
 go 1.26.11
+
 toolchain go1.27.5
 
 require (
 	github.com/NimbleMarkets/ntcharts v0.5.2
 	github.com/charmbracelet/bubbles v1.0.0
-	github.com/charmbracelet/bubbletea v1.3.10
+	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
